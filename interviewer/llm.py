@@ -117,20 +117,51 @@ def parse_json(text):
 
 
 class Timed(object):
-    """Wraps a backend and logs call counts and times to stderr (for the latency report)."""
+    """Wraps a backend: logs call counts and times to stderr (for the latency report), turns a
+    failure into empty completions, and enforces an optional deadline.
+
+    With a deadline the call runs in a worker thread. If it is not done in time, the caller gets
+    empty completions (its rule-based fallback answers) and the call finishes in the background;
+    the next call first waits for it, so two generations never run on the model at once.
+    """
 
     def __init__(self, backend):
         self.backend, self.name = backend, backend.name
-        self.calls, self.seconds = 0, 0.0
+        self.calls, self.seconds, self.late = 0, 0.0, 0
+        self._running = None
 
-    def generate(self, requests):
-        t = time.time()
+    def _call(self, requests):
         try:
-            out = self.backend.generate(requests)
+            return self.backend.generate(requests)
         except Exception as exc:  # a model failure must never stop an interview
             print("[llm] %s failed (%s: %s); using rule-based fallbacks" % (self.name, type(exc).__name__, exc),
                   file=sys.stderr)
-            out = ["" for _ in requests]
+            return ["" for _ in requests]
+
+    def generate(self, requests, deadline=None):
+        import threading
+        t = time.time()
+        if self._running is not None and self._running.is_alive():
+            self._running.join(deadline)
+            if self._running.is_alive():
+                print("[llm] %s still busy with a late call; using rule-based fallbacks" % self.name, file=sys.stderr)
+                return ["" for _ in requests]
+        self._running = None
+        if deadline is None:
+            out = self._call(requests)
+        else:
+            box = {}
+            worker = threading.Thread(target=lambda: box.setdefault("out", self._call(requests)), daemon=True)
+            worker.start()
+            worker.join(max(0.0, deadline - (time.time() - t)))
+            if worker.is_alive():
+                self._running = worker
+                self.late += 1
+                print("[llm] %s: no completion within %.0fs; using rule-based fallbacks" % (self.name, deadline),
+                      file=sys.stderr)
+                out = ["" for _ in requests]
+            else:
+                out = box.get("out") or ["" for _ in requests]
         dt = time.time() - t
         self.calls += 1
         self.seconds += dt
