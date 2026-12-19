@@ -150,6 +150,7 @@ class Copilot(object):
         return {"verified": verified, "contradicted": contradicted, "unclear": unclear}
 
     def report(self):
+        llm.log_resources("report")
         answers = clean([self.store.answer(n, t["quote"]) for n, t in enumerate(self.turns, 1) if t["quote"]])
         no_level = {"level": None, "evidence": []}
         projects = []

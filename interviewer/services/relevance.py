@@ -82,8 +82,8 @@ def describe(scores, reqs, value):
     weak = [s for s in scores if s["score"] == 0 and reqs[s["req"]]["priority"] == "must"]
     parts = ["Relevance %.2f of 1." % value]
     if strong:
-        parts.append("Shows: " + "; ".join("%s (%d/3: %s)" % (short(reqs[s["req"]]["text"]), s["score"], s["why"])
-                                         for s in strong[:4]))
+        parts.append("Shows: " + ", ".join("%s (%d/3)" % (short(reqs[s["req"]]["text"]), s["score"])
+                                         for s in strong[:5]) + ".")
     if weak:
         parts.append("Not shown (must-have): " + ", ".join(short(reqs[s["req"]]["text"]) for s in weak[:4]) + ".")
     return " ".join(parts)

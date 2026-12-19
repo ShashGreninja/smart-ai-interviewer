@@ -392,17 +392,19 @@ def apply_claim_result(j, pos, text, allowed, cindex, store):
             chunk = cindex.by_id(chunk_id)
             evidence.append(store.code(j["repo"], chunk["path"], chunk["start"], chunk["end"]))
     evidence = clean(evidence)
-    why = " ".join(str(data.get("why") or "").split())[:240]
+    # The model's own wording is not put in replies (it can vary slightly between runs);
+    # the reply text is built from the cited lines, which are stable.
+    where = "; ".join("%s lines %d-%d" % (e["path"], e["start_line"], e["end_line"]) for e in evidence[:3])
     claim = j["claims"][pos]
     if verdict == "supported" and evidence:
         claim["status"] = "verified"
-        claim["why"] = "The code shows it: " + (why or "see the cited lines.")
+        claim["why"] = "The code shows it: %s." % where
         claim["evidence"] = clean(evidence + claim["evidence"])
         claim["checked_by"] = "model"
         _blame_check(j, claim, evidence, store)
     elif verdict == "conflicts" and evidence:
         j["flags"].append({"kind": "claim_conflict", "area": "understanding",
-                           "text": "The code may not match the claim \"%s\": %s" % (claim["claim"][:120], why),
+                           "text": "The code at %s may not match the claim \"%s\"." % (where, claim["claim"][:120]),
                            "evidence": evidence})
 
 

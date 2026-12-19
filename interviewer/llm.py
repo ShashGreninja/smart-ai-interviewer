@@ -37,7 +37,9 @@ class VLLMBackend(object):
         self.name = "vllm:" + os.path.basename(model.rstrip("/"))
         self.llm = LLM(model=model, dtype="half", max_model_len=max_model_len, seed=SEED,
                        gpu_memory_utilization=gpu_memory_utilization, max_num_seqs=max_num_seqs,
-                       enable_prefix_caching=True, **kwargs)
+                       # Off for reproducibility: reusing cached KV changes the floating-point path, so a
+                       # warm cache can give slightly different text from a cold one for the same prompt.
+                       enable_prefix_caching=False, **kwargs)
 
     def generate(self, requests):
         from vllm import SamplingParams
@@ -123,12 +125,36 @@ class Timed(object):
 
     def generate(self, requests):
         t = time.time()
-        out = self.backend.generate(requests)
+        try:
+            out = self.backend.generate(requests)
+        except Exception as exc:  # a model failure must never stop an interview
+            print("[llm] %s failed (%s: %s); using rule-based fallbacks" % (self.name, type(exc).__name__, exc),
+                  file=sys.stderr)
+            out = ["" for _ in requests]
         dt = time.time() - t
         self.calls += 1
         self.seconds += dt
         print("[llm] %s: %d prompt(s) in %.2fs" % (self.name, len(requests), dt), file=sys.stderr)
         return out
+
+
+def log_resources(label):
+    """Peak RAM of this process and peak VRAM, to stderr (inputs for the latency report)."""
+    try:
+        import resource
+        peak_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        ram = "peak RAM %.0f MB" % (peak_kb / 1024.0)
+    except ImportError:
+        ram = "peak RAM n/a"
+    vram = "peak VRAM n/a"
+    try:
+        import torch
+        if torch.cuda.is_available():
+            vram = "peak VRAM %.0f MB (torch), reserved %.0f MB" % (
+                torch.cuda.max_memory_allocated() / 1048576.0, torch.cuda.memory_reserved() / 1048576.0)
+    except ImportError:
+        pass
+    print("[resources] %s: %s; %s" % (label, ram, vram), file=sys.stderr)
 
 
 _DEFAULT = None
