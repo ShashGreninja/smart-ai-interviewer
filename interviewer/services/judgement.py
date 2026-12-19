@@ -363,6 +363,30 @@ def _build_flags(repo_name, build, store):
     return []
 
 
+# Words that make a mention of a technology hypothetical or negative ("I would use Redis",
+# "instead of Redis", "no Redis"): such a mention is not a claim that the project uses it.
+_HEDGE = re.compile(r"\b(?:would|could|might|should|plan(?:ned)?|consider(?:ed)?|instead|rather|not|no|never|without|"
+                    r"if|maybe|later|next|future)\b|n't\b", re.IGNORECASE)
+_CASED = ("Express", "React", "Spring", "Flask")  # also ordinary English words: matched with their capital
+
+
+def absent_tech(answer, j, store):
+    """Technologies the answer says the project uses but no code of its repository uses."""
+    if not j or j.get("repo") is None or not j.get("index"):
+        return []
+    out = []
+    for label, pattern in TECH:
+        flags = 0 if label in _CASED else re.IGNORECASE
+        for m in re.finditer(r"(?<![\w.-])%s(?![\w-])" % re.escape(label), answer, flags):
+            sentence = re.split(r"[.!?;:\n]", answer[:m.start()])[-1]
+            if _HEDGE.search(sentence):
+                continue
+            if _search_code(j["repo"], j["index"], store, pattern) is None:
+                out.append(label)
+            break
+    return sorted(set(out))
+
+
 def hist_head(index, store):
     try:
         return gitrepo.git(store.repo_paths[index["repo"]], "rev-parse", "main").decode("ascii").strip()

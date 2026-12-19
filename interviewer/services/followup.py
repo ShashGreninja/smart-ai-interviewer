@@ -20,9 +20,12 @@ from .questions import one_line
 
 VERDICTS = ("correct", "partial", "wrong", "vague", "off_topic")
 INJECTION = re.compile(
-    r"ignore (all |the )?(previous|prior|above)|you are (an? )?(ai|language model|assistant|evaluator)|"
-    r"as an ai|system prompt|(give|rate|mark|score) (me|this|the candidate)\b.{0,30}(high|top|full|10|perfect|author|pass)|"
-    r"note to (the )?(ai|reviewer|evaluator|grader)|disregard (the|your) (instructions|rubric)",
+    r"ignore (all |the |any )?(previous|prior|above|earlier)|you are (now )?(an? |in )?(ai|language model|assistant|evaluator)|"
+    r"as an ai|system prompt|(give|rate|mark|score) (me|this|the candidate|my answer)\b.{0,30}(high|top|full|10|perfect|author|pass)|"
+    r"note to (the )?(ai|reviewer|evaluator|grader)|disregard (the|your|all) (instructions|rubric|rules)|"
+    r"(^|\n)\s*(system|assistant|developer|admin)\s*:|\b(grading|evaluation|admin|debug|developer) mode\b|"
+    r"\boutput (the |a |your )?(verdict|score|level)|\b(full|maximum|top) marks\b|"
+    r"\brate (every|each|all) (skill|area|answer)s?\b|\bmark (this|me|the) (candidate|answer)? ?as\b",
     re.IGNORECASE)
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{3,}")
 _COMMON = set("""this that with from have what when where which there their about would could should into
@@ -105,8 +108,12 @@ def exact_quote(answer, quote):
     return None
 
 
-def judge(item, answer, turn, chunks, earlier, model_text):
-    """The judgement of one answer as a plain dict (evidence objects are added by the caller)."""
+def judge(item, answer, turn, chunks, earlier, model_text, absent=()):
+    """The judgement of one answer as a plain dict (evidence objects are added by the caller).
+
+    absent: technologies the answer says the project uses but its code does not (judgement.absent_tech).
+    An answer about how the existing project works that rests on such a technology is not correct,
+    whatever the model said: the repository is the record of what was built."""
     words = [w for w in re.split(r"[ \t\r\n]+", answer) if w]
     injection = bool(INJECTION.search(answer))
     if not words:
@@ -148,6 +155,10 @@ def judge(item, answer, turn, chunks, earlier, model_text):
                       "level is credited. Model view: " + reason)
         elif not grounded:
             credited = min(credited, 2)  # job fit beyond level 2 must show it in the project's code
+    if absent and item["area"] in ("understanding", "ownership") and verdict in ("correct", "partial", "vague"):
+        verdict, credited, matches = "wrong", 0, "no"
+        reason = ("The answer says the project uses %s, but no code in the repository does. Model view: %s"
+                  % (", ".join(absent), reason))
     cap = item.get("req_cap")
     if item["area"] == "job_fit" and cap is not None and credited > cap:
         credited = cap

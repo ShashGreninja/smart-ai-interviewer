@@ -138,7 +138,9 @@ class Copilot(object):
         text = ""
         if candidate_answer.strip():
             text = llm.default_backend().generate([followup.request(item, candidate_answer, turn, chunks, earlier)])[0]
-        result = followup.judge(item, candidate_answer, turn, chunks, earlier, text)
+        project = next((j for j in self.judgements if j["name"] == item["project"]), None)
+        absent = judgement.absent_tech(candidate_answer, project, self.store)
+        result = followup.judge(item, candidate_answer, turn, chunks, earlier, text, absent)
         result["follow_up"] = result["follow_up"] or followup.default_follow_up(item, result)
         ev = followup.evidence(item, result, turn, candidate_answer, self.store, code_index)
         iv.turns.append(dict(result, turn=turn, item=item, question=item["question"], answer=candidate_answer,
