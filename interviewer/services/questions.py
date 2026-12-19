@@ -238,8 +238,13 @@ def build_backlog(judgements, reqs, store, code_indexes, model_items):
         _flag_questions(b, j, priority=80 - 5 * n)
     for item in model_items:
         b.add(**item)
+    from . import history
     for n, j in enumerate(top):
-        _commit_question(b, j, store, priority=55 - 5 * n)
+        moments = history.question_items(j, store, priority=58 - 5 * n)
+        for item in moments:
+            b.add(**item)
+        if not moments:  # no telling moment in the history: ask about one real commit instead
+            _commit_question(b, j, store, priority=55 - 5 * n)
         _decision_questions(b, j, priority=50 - 5 * n)
     for n, j in enumerate(judgements):
         _claim_questions(b, j, priority=45 - 5 * n)

@@ -1,0 +1,83 @@
+"""History moments: removed definitions and one-line fixes, mined from a tiny real git repo."""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from interviewer import gitrepo  # noqa: E402
+from interviewer.evidence import EvidenceStore  # noqa: E402
+from interviewer.services import history  # noqa: E402
+
+
+def _git(repo, *args, **env):
+    e = dict(os.environ, GIT_AUTHOR_NAME="Me", GIT_COMMITTER_NAME="Me", GIT_AUTHOR_EMAIL=env.get("email", "me@x.example"),
+             GIT_COMMITTER_EMAIL="me@x.example", GIT_AUTHOR_DATE=env.get("date", "2025-01-01T10:00:00"),
+             GIT_COMMITTER_DATE=env.get("date", "2025-01-01T10:00:00"))
+    subprocess.run(["git", "-C", repo] + list(args), check=True, env=e, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+
+
+def _write(repo, path, text):
+    full = os.path.join(repo, path)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "w") as f:
+        f.write(text)
+
+
+class HistoryTest(unittest.TestCase):
+    def setUp(self):
+        self.repo = tempfile.mkdtemp()
+        _git(self.repo, "init", "-q", "-b", "main")
+        _write(self.repo, "app.py", "LIMIT = 10\n\ndef helper(x):\n    return x\n\ndef run(rows):\n"
+                                    "    return [r for r in rows if len(r) < LIMIT]\n")
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "First version", date="2025-01-01T10:00:00")
+        _write(self.repo, "app.py", "LIMIT = 10\n\ndef helper(x):\n    return x\n\ndef run(rows):\n"
+                                    "    return [r for r in rows if len(r) <= LIMIT]\n")
+        _git(self.repo, "commit", "-q", "-am", "Keep rows of exactly LIMIT", date="2025-01-03T10:00:00")
+        _write(self.repo, "app.py", "LIMIT = 10\n\ndef run(rows):\n    return [r for r in rows if len(r) <= LIMIT]\n")
+        _git(self.repo, "commit", "-q", "-am", "Drop unused helper", date="2025-01-05T10:00:00")
+
+    def tearDown(self):
+        shutil.rmtree(self.repo, ignore_errors=True)
+
+    def project(self, handles=()):
+        store = EvidenceStore("", "", [{"name": "app", "url": "u", "path": self.repo}], [])
+        j = {"name": "App", "repo": "app", "commits": gitrepo.commits(self.repo), "handles": list(handles),
+             "index": {"files": gitrepo.files(self.repo)}}
+        return j, store
+
+    def test_finds_removed_definition_and_one_line_fix(self):
+        j, store = self.project()
+        kinds = dict((m["kind"], m) for m in history.moments(j, store))
+        self.assertEqual(kinds["removed"]["name"], "helper")
+        self.assertEqual(kinds["removed"]["subject"], "Drop unused helper")
+        self.assertIn("<=", kinds["changed"]["new"])
+        self.assertIn("< LIMIT", kinds["changed"]["old"])
+        self.assertIsNotNone(kinds["changed"]["line"])  # the fixed line is still on main
+
+    def test_question_items_cite_real_commits(self):
+        j, store = self.project()
+        items = history.question_items(j, store, priority=58)
+        self.assertEqual(sorted(i["kind"] for i in items), ["history:changed", "history:removed"])
+        for i in items:
+            self.assertEqual(i["area"], "ownership")
+            self.assertTrue(i["question"].endswith("?"))
+            commit = [e for e in i["evidence"] if e and e["type"] == "commit"]
+            self.assertEqual(len(commit), 1)
+            self.assertIsNotNone(store.commit("app", commit[0]["commit"]))
+            self.assertIn("History fact", i["expect"])
+            self.assertIsNotNone(history.diff_chunk(i))
+
+    def test_commits_by_other_accounts_are_not_asked_about(self):
+        j, store = self.project(handles=["someone-else"])
+        self.assertEqual(history.question_items(j, store, priority=58), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

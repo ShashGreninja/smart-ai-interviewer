@@ -56,6 +56,13 @@ THRESHOLDS = {
                   "gives every area a judged answer; the interview ends early only after this and only when "
                   "every area has an answer judged at level 1 or higher, or two answers that did not reach it.",
     },
+    "history_fix_max_lines": {
+        "value": 40,
+        "measures": "Lines added plus deleted in a commit for its one-line changes to count as a fix worth asking about",
+        "source": "Design choice: a one-line change inside a small commit is a deliberate fix the author remembers; "
+                  "inside a large commit it is more likely incidental. In the sample repositories, fix commits touch "
+                  "well under 40 lines.",
+    },
     "deeper_follow_ups": {
         "value": 1,
         "measures": "Follow-up questions asked on one point after a vague or partial answer",

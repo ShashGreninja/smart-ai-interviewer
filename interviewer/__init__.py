@@ -19,7 +19,7 @@ from .services import jd as jd_service
 from .services import notes as notes_service
 from .services import ranking as ranking_service
 from .services import report as report_service
-from .services import followup, interview, judgement, projsummary, questions, relevance
+from .services import followup, history, interview, judgement, projsummary, questions, relevance
 from .services.judgement import judge_project
 
 
@@ -144,6 +144,9 @@ class Copilot(object):
             hist = followup.history_chunk(project)  # ownership answers are judged against the history too
             if hist is not None:
                 chunks = [hist] + chunks[:3]
+        moment = history.diff_chunk(item)  # a history question is judged against the change it names
+        if moment is not None:
+            chunks = [moment] + chunks[:3]
         earlier = [t for t in iv.turns if t["item"]["project"] == item["project"]]
         judged = followup.judged_text(candidate_answer)  # without text aimed at the evaluator
         text = ""

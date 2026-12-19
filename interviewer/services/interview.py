@@ -109,6 +109,7 @@ class Interview(object):
                 "project": item["project"], "repo": item.get("repo"), "kind": "follow_up",
                 "question": last["follow_up"], "chunks": item.get("chunks", []), "expect": item.get("expect"),
                 "req": item.get("req"), "claim": item.get("claim"), "evidence": item.get("evidence", []),
+                "diff": item.get("diff"),
                 "reason": "Follow-up: the answer in turn %d was %s, so the same point is asked more precisely."
                           % (last["turn"], last["verdict"].replace("_", " "))}
 
