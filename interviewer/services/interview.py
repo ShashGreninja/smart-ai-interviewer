@@ -99,6 +99,8 @@ class Interview(object):
             return None  # an answer aimed at the evaluator gets no second chance on the same point
         if _similar(last["follow_up"], last["question"]) >= 0.4:
             return None  # the same question in other words would not tell anything new
+        if any(_similar(last["follow_up"], t["question"]) >= 0.6 for t in self.turns):
+            return None  # nor would one asked earlier in the interview
         if self.follow_ups.get(root, 0) >= heuristics.value("deeper_follow_ups"):
             return None
         if len(self.turns) >= QUESTION_LIMIT - 1 and any(self.asked_in(a) == 0 for a in AREAS):

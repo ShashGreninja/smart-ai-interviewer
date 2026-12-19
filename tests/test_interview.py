@@ -38,6 +38,19 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.ask(iv)["id"], 2); answer(iv, "correct", 3)
         self.assertEqual(self.ask(iv)["id"], 4)
 
+    def test_follow_up_repeating_an_earlier_question_is_dropped(self):
+        items = [item(1, "understanding", 1, "What does P do?", kind="opener"),
+                 item(2, "design_reasoning", 3, "Why did you store prices as whole paise instead of floats?"),
+                 item(3, "design_reasoning", 3, "Why is the cart a dict keyed by SKU, and what does it cost?")]
+        iv = Interview(items, [], [], "copilot")
+        self.ask(iv); answer(iv, "correct", 1)
+        self.ask(iv); answer(iv, "correct", 3)
+        self.ask(iv); answer(iv, "wrong", 0)
+        iv.turns[-1]["follow_up"] = "Can you explain why you stored prices as whole paise instead of floats?"
+        self.assertIsNone(iv._follow_up())
+        iv.turns[-1]["follow_up"] = "Which function adds an item to the dict, and what happens on a second add?"
+        self.assertIsNotNone(iv._follow_up())
+
     def test_ai_only_retries_an_area_that_earned_nothing(self):
         items = [item(1, "understanding", 1, "What does P do?", kind="opener"),
                  item(2, "job_fit", 3, "How does P show SQL skills for this role?"),
