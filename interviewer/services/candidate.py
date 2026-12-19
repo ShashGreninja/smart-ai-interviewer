@@ -78,7 +78,10 @@ def _bullet_items(lines):
 
 def _project_name(title):
     title = URL.sub("", title).strip()
-    return TITLE_END.split(title)[0].strip(" \t:(") or title
+    name = TITLE_END.split(title)[0].strip(" \t:(") or title
+    # "Chess engine (Oct 2025)": a trailing bracket that holds a date is not part of the name
+    bare = re.sub(r"\s*[(\[][^()\[\]]*\b(?:19|20)\d\d\b[^()\[\]]*[)\]]\s*$", "", name).strip()
+    return bare or name
 
 
 def _new_project(title_line):
