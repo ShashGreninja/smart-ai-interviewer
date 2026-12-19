@@ -7,7 +7,7 @@ format valid; they are replaced by the question backlog, the answer judge and
 the report/ranking services in later milestones.
 """
 
-import re
+import sys
 
 from . import llm
 from .evidence import EvidenceStore, clean, read_text
@@ -15,16 +15,9 @@ from .retrieval import CodeIndex
 from .services import brief as brief_service
 from .services import candidate as candidate_service
 from .services import jd as jd_service
-from .services import judgement, projsummary, relevance
+from .services import notes as notes_service
+from .services import followup, interview, judgement, projsummary, questions, relevance
 from .services.judgement import judge_project
-
-QUESTION_LIMIT = 10
-AI_ONLY_QUESTIONS = 5  # interim: milestone 3 ends the interview when every area has evidence
-
-
-def _first_words(answer, count=8):
-    words = [w for w in re.split(r"[ \t\r\n]+", answer) if w]
-    return len(words), (" ".join(words[:count]) or None)
 
 
 class Copilot(object):
@@ -53,8 +46,11 @@ class Copilot(object):
 
         self._model_pass()
         skills = candidate_service.skills_lines(parsed["info"])
-        self.turns = []
-        self.question = ""
+        items = questions.build_backlog(self.judgements, self.requirements, self.store, self.code_indexes,
+                                        self.model_questions)
+        self.interview = interview.Interview(items, self.judgements, self.requirements, mode)
+        print("[interview] %d question(s) prepared (%d from the model)" % (len(items), len(self.model_questions)),
+              file=sys.stderr)
         return brief_service.build_brief(parsed, self.judgements, self.requirements, skills, self.store)
 
     def _model_pass(self):
@@ -83,14 +79,28 @@ class Copilot(object):
             else:
                 judgement.apply_claim_result(j, pos, text, allowed, ci, self.store)
 
+        # Batch B: relevance per project, and code-grounded interview questions for up to
+        # three projects (in resume order, so the batch does not depend on the relevance result).
         reqs = self.requirements
-        if reqs and with_repo:
-            outputs = backend.generate([relevance.request(j, j["summary"], reqs) for j in with_repo])
-            for j, text in zip(with_repo, outputs):
+        requests, slots = [], []
+        if reqs:
+            for j in with_repo:
+                requests.append(relevance.request(j, j["summary"], reqs))
+                slots.append(("relevance", j, None))
+        for j in with_repo[:3]:
+            req, allowed = questions.request(j, self.code_indexes[j["repo"]])
+            requests.append(req)
+            slots.append(("questions", j, allowed))
+        outputs = backend.generate(requests) if requests else []
+        self.model_questions = []
+        for (kind, j, allowed), text in zip(slots, outputs):
+            if kind == "relevance":
                 scores = relevance.parse(text, j, j["summary"], reqs)
                 j["relevance_scores"] = scores
                 j["relevance"] = relevance.overall(scores, reqs)
                 j["relevance_text"] = relevance.describe(scores, reqs, j["relevance"])
+            else:
+                self.model_questions += questions.parse(text, j, allowed, self.code_indexes[j["repo"]], self.store)
         for j in self.judgements:
             j.setdefault("summary", {"overview": None, "technologies": [], "decisions": [], "ask_about": []})
             j.setdefault("relevance", 0.0)
@@ -100,58 +110,48 @@ class Copilot(object):
         order = dict((id(j), i) for i, j in enumerate(self.judgements))
         self.judgements.sort(key=lambda j: (j["repo"] is None, -j["relevance"], order[id(j)]))
 
-    # ---- interview (interim) -------------------------------------------
+    # ---- interview -------------------------------------------------------
     def suggest(self):
-        number = len(self.turns) + 1
-        if number > QUESTION_LIMIT:
-            return {"question": None, "reason": "The limit of %d questions is reached." % QUESTION_LIMIT}
-        if self.mode == "ai_only" and number > AI_ONLY_QUESTIONS:
-            return {"question": None, "reason": "Interim rule: the AI-only interview stops after %d questions." % AI_ONLY_QUESTIONS}
-        with_repo = [j for j in self.judgements if j["repo"]] or self.judgements
-        if not with_repo:
-            return {"question": "Which project are you most proud of, and what did you build in it yourself?",
-                    "reason": "No project could be read from the resume.", "area": "ownership"}
-        j = with_repo[(number - 1) % len(with_repo)]
-        area, question, reason = _INTERIM[(number - 1) % len(_INTERIM)]
-        out = {"question": question.format(project=j["name"]), "reason": reason, "area": area, "project": j["name"]}
-        if j["repo"] and j["history"]["evidence"]["last"]:
-            out["evidence"] = [j["history"]["evidence"]["last"]]
+        item, reason = self.interview.suggest()
+        if item is None:
+            return {"question": None, "reason": reason}
+        out = {"question": item["question"], "reason": reason, "area": item["area"], "project": item["project"]}
+        if item["evidence"]:
+            out["evidence"] = item["evidence"]
         return out
 
     def asked(self, question):
-        self.question = question
+        self.interview.asked(question)
         return {}
 
     def record(self, candidate_answer):
-        turn = len(self.turns) + 1
+        iv = self.interview
+        item = iv.current
+        turn = len(iv.turns) + 1
         self.store.add_answer(turn, candidate_answer)
-        words, quote = _first_words(candidate_answer)
-        self.turns.append({"question": self.question, "answer": candidate_answer, "quote": quote})
-        feedback = {"assessment": "Turn %d recorded (%d words). Answer judging is added in a later milestone." % (turn, words),
-                    "follow_up": None if words else "The answer was empty. Could you answer the last question again?"}
-        ev = clean([self.store.answer(turn, quote)]) if quote else []
+        code_index = self.code_indexes.get(item.get("repo"))
+        chunks = followup.context_chunks(item, candidate_answer, code_index)
+        earlier = [t for t in iv.turns if t["item"]["project"] == item["project"]]
+        text = ""
+        if candidate_answer.strip():
+            text = llm.default_backend().generate([followup.request(item, candidate_answer, turn, chunks, earlier)])[0]
+        result = followup.judge(item, candidate_answer, turn, chunks, earlier, text)
+        result["follow_up"] = result["follow_up"] or followup.default_follow_up(item, result)
+        ev = followup.evidence(item, result, turn, candidate_answer, self.store, code_index)
+        iv.turns.append(dict(result, turn=turn, item=item, question=item["question"], answer=candidate_answer,
+                             evidence=ev))
+        feedback = {"assessment": followup.assessment(item, result, turn), "follow_up": result["follow_up"]}
         if ev:
             feedback["evidence"] = ev
         return feedback
 
     def notes(self):
-        verified, contradicted, unclear = [], [], []
-        for j in self.judgements:
-            for c in j["claims"]:
-                note = {"text": "%s: %s (%s)" % (j["name"], c["claim"], c["why"]), "evidence": c["evidence"]}
-                if c["status"] == "verified":
-                    verified.append(note)
-                elif c["status"] == "contradicted":
-                    contradicted.append(note)
-            for f in j["flags"]:
-                unclear.append({"text": f["text"], "evidence": f["evidence"]})
-            if j["repo"] is None:
-                unclear.append({"text": "%s: %s" % (j["name"], j["note"]), "evidence": []})
-        return {"verified": verified, "contradicted": contradicted, "unclear": unclear}
+        return notes_service.build(self.judgements, self.interview.turns)
 
     def report(self):
         llm.log_resources("report")
-        answers = clean([self.store.answer(n, t["quote"]) for n, t in enumerate(self.turns, 1) if t["quote"]])
+        self.turns = self.interview.turns
+        answers = clean([e for t in self.turns for e in t["evidence"] if e["type"] == "answer"])
         no_level = {"level": None, "evidence": []}
         projects = []
         heuristics = []
@@ -177,13 +177,3 @@ class Copilot(object):
     def rank(self, job_description, reports):
         return {"ranking": [{"candidate": e["candidate"], "reason": "Interim: ranking is added in a later milestone; order kept."}
                             for e in sorted(reports, key=lambda e: e["candidate"])]}
-
-
-_INTERIM = (
-    ("understanding", "In a few sentences, what does {project} do?", "Level 1: what the project does."),
-    ("understanding", "What happens inside {project}, step by step, when it runs?", "Level 2: how it works."),
-    ("ownership", "Which part of {project} took you the longest to write, and why?", "An author can say where the time went."),
-    ("design_reasoning", "Why is {project} structured the way it is?", "Level 3: why the trade-offs were made."),
-    ("design_reasoning", "What would break first in {project} if the input became ten times larger?", "Level 4: adapting to a new constraint."),
-    ("job_fit", "Which requirement of this job does {project} show best?", "Links the project to the job description."),
-)
