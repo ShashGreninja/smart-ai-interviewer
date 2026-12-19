@@ -1,6 +1,6 @@
 """Build made-up candidate folders for edge cases the six samples do not cover.
 
-    python3 tests/make_candidates.py            # writes tests/candidates/edge_01 .. edge_03
+    python3 tests/make_candidates.py [OUT_DIR]   # default OUT_DIR: tests/candidates
 
 edge_01  genuine author of a small data tool; a second project with no link and a third
          linked on a host that was not provided
@@ -826,6 +826,9 @@ def make_candidate(spec, scratch):
 
 
 def main():
+    global OUT
+    if len(sys.argv) > 1:
+        OUT = os.path.abspath(sys.argv[1])
     scratch = tempfile.mkdtemp(prefix="edge-candidates-")
     try:
         for spec in CANDIDATES:

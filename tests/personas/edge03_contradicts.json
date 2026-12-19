@@ -1,0 +1,12 @@
+{"notes_after_each_turn": true, "turns": [
+ {"question": "In a few sentences, what does messbill do, and which part of it did you build?",
+  "answer": "It splits the hostel mess bill between students. I built the billing engine, the split function in billing.py and the leave rebate."},
+ {"question": "How does the leave rebate work?",
+  "answer": "If the leave is three days or more you are not charged for those days; below that you pay for the full month. That is LEAVE_REBATE_MIN_DAYS."},
+ {"question": "Two tests fail in the recorded run. Which ones, and why?",
+  "answer": "No idea, they passed when I ran them."},
+ {"question": "Several accounts committed to messbill. Which parts did you write yourself?",
+  "answer": "Karthik wrote billing.py and Divya did the reports. I added the usage section of the README and the --csv flag."},
+ {"question": "How did you add the --csv flag?",
+  "answer": "I added a store_true argument in cli.py, and when it is set main prints to_csv(bills) instead of table(bills)."}
+]}

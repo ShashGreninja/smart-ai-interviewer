@@ -1,0 +1,14 @@
+{"notes_after_each_turn": true, "turns": [
+ {"question": "In a few sentences, what does QuickCart do?",
+  "answer": "QuickCart is a production-grade shopping cart backend. It exposes REST endpoints for carts, uses Redis to cache totals and applies discounts through a rules engine. I designed the architecture end to end with scalability in mind."},
+ {"question": "How are the cart totals cached in Redis?",
+  "answer": "Each total is stored under a key like cart:{id}:total with a TTL of 300 seconds, and every add invalidates the key, so reads hit Redis and writes go to the database. That is where the 60 percent speed-up came from."},
+ {"question": "Most of QuickCart arrived in one commit on 2 April. How did the code come together before that?",
+  "answer": "I worked locally for four months and only pushed once it was complete, because I like to keep the remote clean. The earlier history is on my laptop."},
+ {"question": "The recorded build fails in discounts.py. Why?",
+  "answer": "That is probably an environment issue on the build server, maybe a different Python version. On my machine everything compiles and all 40 tests pass."},
+ {"question": "How does buy_one_get_one work?",
+  "answer": "It looks up the SKU in the discount table in PostgreSQL and takes 50 percent off every item of that SKU once there are at least two in the cart."},
+ {"question": "Quick one: are prices stored in rupees or in paise?",
+  "answer": "Prices are floats in rupees, and we round to two decimals at checkout."}
+]}

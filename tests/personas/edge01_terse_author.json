@@ -1,0 +1,16 @@
+{"notes_after_each_turn": true, "turns": [
+ {"question": "In a few sentences, what does csvclean do?",
+  "answer": "Checks each CSV row against a JSON schema, loads the good rows into SQLite, reports the bad ones with line numbers."},
+ {"question": "How does validate_row decide that a row is rejected?",
+  "answer": "Field by field. Blank required field is an error, blank optional becomes None. Otherwise _convert casts it and a ValueError becomes an error. Any error rejects the whole row."},
+ {"question": "One of your commits says 'Load the last partial batch too'. What was wrong before it?",
+  "answer": "Rows only went to SQLite when the batch reached 500. What was left at the end of the file never got written, so a small file loaded nothing. The partial batch test caught it."},
+ {"question": "Why do you reject duplicate keys instead of letting the upsert replace the first row?",
+  "answer": "INSERT OR REPLACE keeps the last row and silently drops the first. Two rows with one key in one file is usually bad data, so it goes to the rejects with its line."},
+ {"question": "What would you change if the input files were 50 GB?",
+  "answer": "The seen set grows with every key, that's the memory problem. I'd check duplicates in SQLite instead, a unique index or a staging table. Reading already streams, DictReader goes row by row."},
+ {"question": "The role needs SQL with joins and grouping. Where did you use SQL here, and how would you find the most common rejection reason?",
+  "answer": "Only simple SQL here, CREATE TABLE and INSERT OR REPLACE through executemany. For reasons I'd load the rejects into a table and run SELECT reason, COUNT(*) FROM rejects GROUP BY reason ORDER BY 2 DESC LIMIT 1."},
+ {"question": "Did anyone else work on csvclean?",
+  "answer": "No, just me. All nine commits are mine."}
+]}
