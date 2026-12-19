@@ -38,6 +38,11 @@ class ReportRules(unittest.TestCase):
         v = report.project_verdict(judgement(flags=["bulk_commit"]), [turn(1, "vague"), turn(2, "wrong", matches="no")])
         self.assertEqual(v[0], "Not Author")
 
+    def test_vague_or_missing_answers_alone_never_accuse(self):
+        turns = [turn(1, "vague"), turn(2, "off_topic"), turn(3, "no_answer"), turn(4, "vague")]
+        v = report.project_verdict(judgement(flags=["bulk_commit"], contradicted=True), turns)
+        self.assertEqual(v[0], "Inconclusive")
+
     def test_rule_based_fallback_never_accuses(self):
         turns = [turn(1, "vague", source="rule"), turn(2, "vague", source="rule"), turn(3, "vague", source="rule")]
         v = report.project_verdict(judgement(flags=["bulk_commit"], contradicted=True), turns)

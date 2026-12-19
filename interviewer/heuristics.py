@@ -90,6 +90,12 @@ THRESHOLDS = {
         "source": "Design choice: Not Author needs repository doubts AND at least two failed answers AND no correct "
                   "answer; a single bad answer can be nerves, and false accusations cost most.",
     },
+    "not_author_min_conflicts": {
+        "value": 1,
+        "measures": "Answers about a project that state something its code or history contradicts",
+        "source": "Design choice: vague, empty or off-topic answers alone never make Not Author (silence or nerves is "
+                  "not evidence); at least one answer must be shown wrong by the repository itself.",
+    },
     "job_fit_indirect": {
         "value": 2,
         "measures": "Relevance score (0-3) a project needs for a requirement before the candidate's explanation of "

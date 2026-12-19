@@ -8,7 +8,9 @@ a false accusation of a genuine author costs more than a missed cheater.
                 conflicts with the code or with another answer
   Not Author    the repository raised ownership doubts (flags or contradicted claims)
                 AND the candidate failed to explain the code in enough turns
-                (not_author_min_bad_turns) AND explained none of it correctly
+                (not_author_min_bad_turns) AND at least one answer stated something the
+                code or history contradicts (not_author_min_conflicts; vague or empty
+                answers alone are never enough) AND explained none of it correctly
   Inconclusive  everything else, including every project without a repository
 
 Skill levels are the highest level credited in that area, with the answers and code
@@ -44,11 +46,13 @@ def project_verdict(j, turns):
     good = [t for t in on if _good(t)]
     bad = [t for t in on if _bad(t)]
     conflict = [t for t in on if t["contradicts"] is not None or (t["verdict"] == "wrong" and t["matches_code"] == "no")]
+    shown_wrong = [t for t in conflict if _bad(t)]  # a model judgement, never the rule-based fallback
     doubts = [f for f in j["flags"] if f["kind"] in OWNERSHIP_FLAGS]
     doubts_ev = [e for f in doubts for e in f["evidence"][:1]]
     contradicted = [c for c in j["claims"] if c["status"] == "contradicted"]
     need_good = heuristics.value("author_min_good_turns")
     need_bad = heuristics.value("not_author_min_bad_turns")
+    need_conflict = heuristics.value("not_author_min_conflicts")
     used = []
     if j["repo"] is None:
         return "Inconclusive", clean([e for t in on for e in t["evidence"][:1]]), used, (
@@ -59,10 +63,13 @@ def project_verdict(j, turns):
     used.append(heuristics.entry("not_author_min_bad_turns", len(bad),
                                  "repeatedly unable to explain the code" if len(bad) >= need_bad else "not repeatedly unable to explain the code",
                                  j["name"]))
+    used.append(heuristics.entry("not_author_min_conflicts", len(shown_wrong),
+                                 "answers the repository shows wrong" if len(shown_wrong) >= need_conflict
+                                 else "no answer the repository shows wrong", j["name"]))
     if len(good) >= need_good and not conflict:
         ev = [e for t in good for e in t["evidence"][:2]] + [j["history"]["evidence"]["last"]]
         return "Author", clean(ev), used, "%d answer(s) explained its code correctly at level 2 or more" % len(good)
-    if (doubts or contradicted) and len(bad) >= need_bad and not good:
+    if (doubts or contradicted) and len(bad) >= need_bad and len(shown_wrong) >= need_conflict and not good:
         ev = [e for t in bad for e in t["evidence"][:2]] + doubts_ev + [e for c in contradicted for e in c["evidence"][:1]]
         why = "the repository raised doubts (%s) and %d answer(s) could not explain the code" % (
             ", ".join(sorted(set([f["kind"].replace("_", " ") for f in doubts] + (["contradicted claims"] if contradicted else [])))),
