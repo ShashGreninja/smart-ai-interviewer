@@ -1,0 +1,15 @@
+# harness run outputs
+runs/
+
+# original downloads (problem statement, kit zip and its unpacked copy)
+reference/
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# notebooks / editors
+.ipynb_checkpoints/
+.vscode/
+.idea/

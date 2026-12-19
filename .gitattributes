@@ -1,0 +1,8 @@
+# Source files use LF everywhere (the harness and Kaggle run on Linux).
+* text=auto eol=lf
+
+# Candidate data must stay byte-for-byte as given: quotes and line numbers are checked against it.
+candidates/** -text
+ranking/** -text
+*.pdf binary
+*.bundle binary
