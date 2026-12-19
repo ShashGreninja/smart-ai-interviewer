@@ -63,7 +63,8 @@ def ollama(system, user, max_tokens=320):
     model = os.environ.get("PERSONA_MODEL", "qwen3:8b")
     body = {"model": model, "stream": False, "think": False,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "options": {"temperature": 0, "seed": 0, "num_predict": max_tokens, "num_ctx": 12288}}
+            "options": {"temperature": 0, "seed": 0, "num_predict": max_tokens, "num_ctx": 8192}}
+    # the same num_ctx as the interviewer's OllamaBackend: a different one makes Ollama reload the model on each switch
     req = urllib.request.Request("http://127.0.0.1:11434/api/chat", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=600) as resp:
