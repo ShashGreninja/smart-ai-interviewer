@@ -211,8 +211,11 @@ LAST = "run(Copilot())"
 def build():
     cells = [md(INTRO), code(PINS), code(INSTALL), md(KIT_MD), code(KIT), md(CODE_MD), code(MKDIR)]
     for path in package_files():
-        target = "%s/%s" % (CODE_FOLDER, path)
-        cells.append(code("%%%%writefile %s\n%s" % (target, read(path).rstrip("\n"))))
+        body = read(path).rstrip("\n")
+        if not body.strip():
+            # IPython refuses %%writefile with an empty body, and the error stops "Run all"
+            raise SystemExit("%s is empty: give it a docstring so its %%%%writefile cell has a body" % path)
+        cells.append(code("%%%%writefile %s/%s\n%s" % (CODE_FOLDER, path, body)))
     cells += [md(MODEL_MD), code(MODEL), md(RUN_MD), code(HARNESS), code(LAST)]
     return {"cells": cells,
             "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},

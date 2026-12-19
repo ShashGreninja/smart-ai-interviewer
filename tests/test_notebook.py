@@ -27,6 +27,11 @@ class Notebook(unittest.TestCase):
         for path, body in files.items():
             self.assertEqual(body.rstrip("\n"), build_notebook.read(path).rstrip("\n"), path)
 
+    def test_no_writefile_cell_is_empty(self):
+        # IPython raises a UsageError for %%writefile with no body, which stops "Run all"
+        for path, body in build_notebook.embedded(self.nb).items():
+            self.assertTrue(body.strip(), path)
+
     def test_last_cell_is_the_evaluated_call(self):
         last = self.nb["cells"][-1]
         self.assertEqual((last["cell_type"], "".join(last["source"])), ("code", "run(Copilot())"))
