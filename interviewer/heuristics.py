@@ -78,6 +78,37 @@ THRESHOLDS = {
                   "requirement the project covers not at all (score 0) earns at most level 1; one it covers in depth "
                   "(score 3) can earn level 4.",
     },
+    "author_min_good_turns": {
+        "value": 2,
+        "measures": "Answers about a project judged correct at level 2 or more, consistent with its code",
+        "source": "Design choice: two independent correct explanations of a project's own code are hard to give "
+                  "without having written it; one alone could be a lucky or rehearsed answer.",
+    },
+    "not_author_min_bad_turns": {
+        "value": 2,
+        "measures": "Answers about a project that were vague, empty, off topic or in conflict with its code",
+        "source": "Design choice: Not Author needs repository doubts AND at least two failed answers AND no correct "
+                  "answer; a single bad answer can be nerves, and false accusations cost most.",
+    },
+    "job_fit_indirect": {
+        "value": 2,
+        "measures": "Relevance score (0-3) a project needs for a requirement before the candidate's explanation of "
+                    "that project counts as job-fit evidence when the requirement was not asked about",
+        "source": "Design choice: score 2 means the requirement is clearly shown in the project's code; the level "
+                  "given is the lower of that score and the level the candidate reached explaining the project.",
+    },
+    "job_fit_weight": {
+        "value": 0.6,
+        "measures": "Weight of job fit in the ranking score (skills get the rest)",
+        "source": "Design choice from the ranking rule 'verified ownership and the job fit levels count most': job "
+                  "fit leads, skills break ties between similar fits.",
+    },
+    "author_bonus": {
+        "value": 0.1,
+        "measures": "Score added in the ranking for a candidate whose report verdict is Author",
+        "source": "Design choice: confirmed ownership should move a candidate above an unconfirmed one with about "
+                  "the same fit, but not above a clearly better fit (scores run from 0 to 1).",
+    },
     "fallback_code_names": {
         "value": 3,
         "measures": "Names from the cited code (functions, files, variables) an answer must use to count as level 1 "
