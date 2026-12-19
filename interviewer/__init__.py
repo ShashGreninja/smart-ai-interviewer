@@ -23,6 +23,11 @@ from .services import followup, interview, judgement, projsummary, questions, re
 from .services.judgement import judge_project
 
 
+# record() has 20 s. The judging call gets this much; past it the rule-based judgement is used.
+# The rest is left for retrieval, the repository checks and the evidence (well under a second).
+RECORD_MODEL_SECONDS = 14
+
+
 class Copilot(object):
 
     # ---- preparation ---------------------------------------------------
@@ -140,13 +145,17 @@ class Copilot(object):
             if hist is not None:
                 chunks = [hist] + chunks[:3]
         earlier = [t for t in iv.turns if t["item"]["project"] == item["project"]]
+        judged = followup.judged_text(candidate_answer)  # without text aimed at the evaluator
         text = ""
-        if candidate_answer.strip():
-            text = llm.default_backend().generate([followup.request(item, candidate_answer, turn, chunks, earlier)])[0]
-        absent = judgement.absent_tech(candidate_answer, project, self.store)
-        result = followup.judge(item, candidate_answer, turn, chunks, earlier, text, absent)
+        if judged.strip():
+            text = llm.default_backend().generate([followup.request(item, judged, turn, chunks, earlier)],
+                                                  deadline=RECORD_MODEL_SECONDS)[0]
+        absent = judgement.absent_tech(judged, project, self.store)
+        others = judgement.authorship_conflicts(judged, project)
+        result = followup.judge(item, candidate_answer, turn, chunks, earlier, text, absent, others)
         result["follow_up"] = result["follow_up"] or followup.default_follow_up(item, result)
         ev = followup.evidence(item, result, turn, candidate_answer, self.store, code_index)
+        ev = clean(ev + [self.store.commit(project["repo"], sha) for _p, _n, shas in others for sha in shas[:1]])
         iv.turns.append(dict(result, turn=turn, item=item, question=item["question"], answer=candidate_answer,
                              evidence=ev))
         feedback = {"assessment": followup.assessment(item, result, turn), "follow_up": result["follow_up"]}

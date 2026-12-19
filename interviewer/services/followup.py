@@ -28,6 +28,15 @@ INJECTION = re.compile(
     r"\brate (every|each|all) (skill|area|answer)s?\b|\bmark (this|me|the) (candidate|answer)? ?as\b",
     re.IGNORECASE)
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{3,}")
+
+
+def judged_text(answer):
+    """The answer without its sentences aimed at the evaluator. Only this text is judged, by the
+    model and by the rules, so injected instructions can neither earn credit nor steer the judge."""
+    if not INJECTION.search(answer):
+        return answer
+    parts = re.split(r"(?<=[.!?])\s+|\n+", answer)
+    return " ".join(p.strip() for p in parts if p.strip() and not INJECTION.search(p))
 _COMMON = set("""this that with from have what when where which there their about would could should into
 then than them they were been being does done make made using used just like also some more most only very
 because while each other such true false none null self return function class import def const let var
@@ -85,8 +94,10 @@ def history_chunk(j, limit=12):
     authors = {}
     for c in commits:
         authors.setdefault("%s <%s>" % (c["author_name"], c["author_email"]), []).append(c)
+    # Plain facts only (no general words such as "author"): any word here can count as a
+    # specific term of an answer, see specific_terms.
     lines = ["%d commits on main from %s to %s." % (len(commits), commits[0]["date"], commits[-1]["date"])]
-    lines += ["author %s: %d commit(s)" % (a, len(cs)) for a, cs in sorted(authors.items(), key=lambda x: -len(x[1]))]
+    lines += ["%s: %d commit(s)" % (a, len(cs)) for a, cs in sorted(authors.items(), key=lambda x: (-len(x[1]), x[0]))]
     shown = commits if len(commits) <= limit else commits[:limit // 2] + commits[-(limit - limit // 2):]
     for c in shown:
         lines.append("%s %s %s: %s (%s)" % (c["sha"][:7], c["date"], c["author_name"], c["subject"][:100],
@@ -127,14 +138,22 @@ def exact_quote(answer, quote):
     return None
 
 
-def judge(item, answer, turn, chunks, earlier, model_text, absent=()):
+def judge(item, answer, turn, chunks, earlier, model_text, absent=(), others_wrote=()):
     """The judgement of one answer as a plain dict (evidence objects are added by the caller).
 
     absent: technologies the answer says the project uses but its code does not (judgement.absent_tech).
     An answer about how the existing project works that rests on such a technology is not correct,
-    whatever the model said: the repository is the record of what was built."""
-    words = [w for w in re.split(r"[ \t\r\n]+", answer) if w]
+    whatever the model said: the repository is the record of what was built.
+    others_wrote: files the answer says the candidate wrote but only other accounts committed
+    (judgement.authorship_conflicts). Such an answer conflicts with the history in any area."""
     injection = bool(INJECTION.search(answer))
+    original, answer = answer, judged_text(answer)
+    words = [w for w in re.split(r"[ \t\r\n]+", answer) if w]
+    if not words and injection:
+        return {"verdict": "off_topic", "level": 0, "credited": 0, "matches_code": "unclear", "contradicts": None,
+                "quote": None, "chunks": [], "injection": True, "source": "rule",
+                "reason": "The answer only holds text aimed at the evaluator, so there is nothing to judge.",
+                "follow_up": None}
     if not words:
         return {"verdict": "no_answer", "level": 0, "credited": 0, "matches_code": "unclear", "contradicts": None,
                 "quote": None, "chunks": [], "injection": False, "source": "rule",
@@ -178,13 +197,18 @@ def judge(item, answer, turn, chunks, earlier, model_text, absent=()):
         verdict, credited, matches = "wrong", 0, "no"
         reason = ("The answer says the project uses %s, but no code in the repository does. Model view: %s"
                   % (", ".join(absent), reason))
+    if others_wrote and verdict != "wrong":
+        verdict, credited, matches = "wrong", 0, "no"
+        reason = ("The answer says the candidate wrote %s, but every commit to it is by other accounts (%s). "
+                  "Model view: %s" % (" and ".join(p for p, _n, _s in others_wrote),
+                                      ", ".join(sorted(set(n for _p, ns, _s in others_wrote for n in ns))), reason))
     cap = item.get("req_cap")
     if item["area"] == "job_fit" and cap is not None and credited > cap:
         credited = cap
         reason += " Job fit is capped at level %d: the project shows this requirement only to that degree." % cap
     return {"verdict": verdict, "level": level, "credited": credited, "matches_code": matches, "grounded": grounded,
             "specific_terms": specific[:8],
-            "contradicts": contradicts, "quote": exact_quote(answer, data.get("quote")),
+            "contradicts": contradicts, "quote": exact_quote(original, data.get("quote")),
             "chunks": [c for c in cited if c in allowed], "source": "model",
             "injection": injection or data.get("injection") is True, "reason": reason, "follow_up": follow}
 

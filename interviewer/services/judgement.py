@@ -387,6 +387,42 @@ def absent_tech(answer, j, store):
     return sorted(set(out))
 
 
+_I_BUILT = re.compile(r"\bI(?:'ve| have)?\s+(?:also\s+|then\s+|first\s+)?(?:built|wrote|written|implemented|made|"
+                      r"created|designed|developed|coded)\b", re.IGNORECASE)
+
+
+def authorship_conflicts(answer, j):
+    """Files the answer says the candidate wrote ("I built the billing engine in billing.py") whose
+    every commit is by other accounts: [(path, [their names], [their commit shas])].
+
+    A file counts as named when its path, its file name or its stem (billing for billing.py, four
+    letters or more) is in the same sentence, after the first-person verb. Hedged sentences ("if I
+    had written") are skipped. Only used when the resume names the candidate's account."""
+    if not j or j.get("repo") is None or not j.get("index") or not j["history"]["handle_known"]:
+        return []
+    handles = set(j.get("handles") or [])
+    commits = [c for c in j.get("commits") or [] if not c["merge"]]
+    code_files = [p for p in j["index"]["files"] if not _CODE_EXCLUDE.search(p)]
+    out = []
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n+", answer):
+        m = _I_BUILT.search(sentence)
+        if not m or _HEDGE.search(sentence[:m.start()]):
+            continue
+        rest = sentence[m.end():]
+        for path in code_files:
+            base = path.rsplit("/", 1)[-1]
+            stem = base.rsplit(".", 1)[0]
+            named = (path in rest or base in rest or
+                     (len(stem) >= 4 and re.search(r"(?<![\w.])%s(?![\w])" % re.escape(stem), rest, re.IGNORECASE)))
+            if not named or any(p == path for p, _n, _s in out):
+                continue
+            touching = [c for c in commits if path in c["files"]]
+            if touching and not any(_author_key(c["author_email"]) in handles for c in touching):
+                names = sorted(set(c["author_name"] for c in touching))
+                out.append((path, names, [c["sha"] for c in touching][:2]))
+    return out
+
+
 def hist_head(index, store):
     try:
         return gitrepo.git(store.repo_paths[index["repo"]], "rev-parse", "main").decode("ascii").strip()
