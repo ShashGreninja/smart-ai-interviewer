@@ -450,7 +450,8 @@ def judge_project(project, repos, builds, handles, store):
                   for l, t in zip(project["bullets"], project["bullet_texts"])]
         return {"name": project["name"], "repo": None, "repo_status": status, "build": None,
                 "index": None, "history": None, "claims": claims, "flags": [], "heuristics": [],
-                "note": REPO_STATUS_TEXT[status] + " This is not held against the candidate."}
+                "note": REPO_STATUS_TEXT[status] + " This is not held against the candidate.",
+                "handles": [h.lower() for h in handles], "commits": []}
     name = repo["name"]
     commits = gitrepo.commits(repo["path"])
     index = projsummary.build_index(name, store)
@@ -461,4 +462,4 @@ def judge_project(project, repos, builds, handles, store):
     claims = check_claims(project, name, index, hist, build, store)
     return {"name": project["name"], "repo": name, "repo_status": status, "build": build,
             "index": index, "history": hist, "claims": claims, "flags": flags, "heuristics": used, "note": None,
-            "handles": [h.lower() for h in handles]}
+            "handles": [h.lower() for h in handles], "commits": commits}

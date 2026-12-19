@@ -1,0 +1,289 @@
+"""Service 6: the question backlog, built once in start().
+
+Two sources, merged into one list of question items:
+
+  templates  always available: an opener, questions on the flags the history raised,
+             on the resume claims, on the design choices the summary found, and on
+             the job requirements. Every template question points at real evidence.
+  model      one batched call in start(): code-grounded questions per project, each tied
+             to a code excerpt and carrying what a correct answer must mention.
+
+Item fields: id, area, level (1-4), project, repo, question (one line), reason,
+evidence, chunks (code index ids), expect (or None), req (requirement index or None),
+priority (higher first) and kind.
+"""
+
+import re
+
+from ..evidence import clean
+
+AREAS = ("ownership", "understanding", "design_reasoning", "job_fit")
+PERSONAL = re.compile(r"\b(age|gender|married|marital|religio|nationality|ethnic|pregnan|disabilit|family|"
+                      r"where are you from|college|university|school)\w*", re.IGNORECASE)
+
+
+def one_line(text, limit=300):
+    text = " ".join(str(text).split())
+    return text[:limit].rstrip()
+
+
+def _short(text, limit=110):
+    text = one_line(text)
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "..."
+
+
+class Backlog(object):
+    def __init__(self):
+        self.items = []
+
+    def add(self, **item):
+        q = one_line(item["question"])
+        if not q or PERSONAL.search(q) or any(i["question"] == q for i in self.items):
+            return None
+        item["question"] = q
+        item["reason"] = one_line(item["reason"], 200)
+        item.setdefault("chunks", [])
+        item.setdefault("expect", None)
+        item.setdefault("req", None)
+        item.setdefault("claim", None)
+        item["evidence"] = clean(item.get("evidence") or [])
+        item["id"] = len(self.items) + 1
+        self.items.append(item)
+        return item
+
+
+# ---- templates ------------------------------------------------------------
+
+def _opener(b, j, store, code_index, priority):
+    readme = j["index"]["readme"] if j["index"] else None
+    ev = [j["history"]["evidence"]["first"]]
+    if readme:
+        ev.append(store.code(j["repo"], readme, 1, 15))
+    elif code_index and code_index.overview_chunks(1):
+        c = code_index.overview_chunks(1)[0]
+        ev.append(store.code(j["repo"], c["path"], c["start"], c["end"]))
+    b.add(area="understanding", level=1, project=j["name"], repo=j["repo"], kind="opener", priority=priority,
+          question="In a few sentences, what does %s do, and which part of it did you build first?" % j["name"],
+          reason="Opening question: level 1 is what the project does; the first part built is an ownership check.",
+          evidence=ev)
+
+
+def _flag_questions(b, j, priority):
+    hist = j["history"]
+    for flag in j["flags"]:
+        kind = flag["kind"]
+        if kind == "bulk_commit" and hist["largest"]:
+            q = ("Most of %s arrived in one commit (%s). How did the code come together before that commit, "
+                 "and why was it committed at once?" % (j["name"], hist["largest"]["sha"][:7]))
+        elif kind == "short_history":
+            q = ("The history of %s covers only %d day(s). Where was the project developed before that, and what "
+                 "did the first working version look like?" % (j["name"], hist["active_days"]))
+        elif kind == "other_authors":
+            q = ("Several accounts committed to %s. Which parts did you write yourself, and which did others write?"
+                 % j["name"])
+        elif kind == "dates":
+            q = ("The commits of %s run from %s to %s. How does that match the period on your resume?"
+                 % (j["name"], hist["first_date"], hist["last_date"]))
+        elif kind == "claim_by_others":
+            q = ("The code behind one of your resume claims for %s was last edited by other accounts. Walk me "
+                 "through that part: what did you write in it, and what changed after you?" % j["name"])
+        elif kind == "claim_conflict":
+            q = ("The code of %s may not do what one resume line says. %s How does it actually work?"
+                 % (j["name"], _short(flag["text"], 160)))
+        else:  # injection text is reported in the notes, not asked about
+            continue
+        b.add(area="ownership" if flag["area"] == "ownership" else "understanding", level=2, project=j["name"],
+              repo=j["repo"], kind="flag:" + kind, priority=priority, question=q,
+              reason="Probes a point the repository raised: %s" % _short(flag["text"], 150),
+              evidence=flag["evidence"])
+
+
+def _claim_questions(b, j, priority):
+    for pos, c in enumerate(j["claims"]):
+        claim = _short(c["claim"])
+        if c["status"] == "contradicted":
+            q = "Your resume says \"%s\" about %s. The repository does not show this. Can you explain?" % (claim, j["name"])
+            area, level, p, why = "ownership", 2, priority + 1, "The repository contradicts this claim: %s" % _short(c["why"], 140)
+        elif c["status"] == "verified" and any(e["type"] == "code" for e in c["evidence"]):
+            code = [e for e in c["evidence"] if e["type"] == "code"][0]
+            q = ("Your resume says \"%s\". How does %s implement it, step by step?" % (claim, code["path"]))
+            area, level, p, why = "understanding", 2, priority, "The claim is shown in the code; the author should explain how it works."
+        elif j["repo"] is not None:
+            q = "Your resume says \"%s\". Where in %s does that happen, and how does it work?" % (claim, j["name"])
+            area, level, p, why = "understanding", 2, priority - 1, "The repository check could not confirm this claim."
+        else:
+            q = "Your resume says \"%s\" about %s. How did you build that part?" % (claim, j["name"])
+            area, level, p, why = "understanding", 2, priority - 2, "There is no repository for this project, so only the interview can check it."
+        b.add(area=area, level=level, project=j["name"], repo=j["repo"], kind="claim", claim=pos, priority=p,
+              question=q, reason=why, evidence=c["evidence"])
+
+
+def _commit_question(b, j, store, priority):
+    """An ownership question about one real commit of the candidate: authors remember why a change was made."""
+    from .judgement import _author_key
+    commits = [c for c in j.get("commits") or [] if not c["merge"] and c["files"] and c["added"] > 0]
+    handles = j.get("handles") or []
+    mine = [c for c in commits if _author_key(c["author_email"]) in handles] or commits
+    if len(mine) < 3:
+        return
+    largest = j["history"]["largest"]["sha"] if j["history"]["largest"] else None
+    middle = [c for c in mine[1:-1] if c["sha"] != largest] or mine[1:]
+    pick = max(middle, key=lambda c: (min(c["added"], 400), c["timestamp"]))
+    files = [f for f in pick["files"] if "=>" not in f][:2]
+    if not files:
+        return
+    b.add(area="ownership", level=2, project=j["name"], repo=j["repo"], kind="commit", priority=priority,
+          question="Commit %s in %s changed %s. What did that change add or fix, and why was it needed?"
+                   % (pick["sha"][:7], j["name"], " and ".join(files)),
+          reason="An author can explain why a specific change in the history was made.",
+          evidence=[store.commit(j["repo"], pick["sha"][:12])])
+
+
+def _decision_questions(b, j, priority):
+    for n, d in enumerate((j.get("summary") or {}).get("decisions", [])[:3]):
+        ev = d["evidence"][0]
+        b.add(area="design_reasoning", level=3, project=j["name"], repo=j["repo"], kind="decision",
+              priority=priority - n, chunks=[d["chunk"]], expect=d["text"],
+              question="In %s lines %d-%d of %s, why did you choose this approach, and what does it cost?"
+                       % (ev["path"], ev["start_line"], ev["end_line"], j["name"]),
+              reason="Level 3: a design choice visible in the code. %s" % _short(d["text"], 140),
+              evidence=d["evidence"])
+    if j["repo"] is not None:
+        b.add(area="design_reasoning", level=4, project=j["name"], repo=j["repo"], kind="adapt", priority=priority - 3,
+              question="If %s had to handle ten times more data or users, what would break first, and how would you change it?"
+                       % j["name"],
+              reason="Level 4: adapting the project to a new constraint.",
+              evidence=[j["history"]["evidence"]["last"]])
+
+
+def best_for_requirement(judgements, i):
+    """(project judgement, relevance score 0-3) that shows requirement i best; (None, 0) if none."""
+    best, best_score = None, -1
+    for j in judgements:
+        if not j["repo"]:
+            continue
+        score = dict((s["req"], s["score"]) for s in j.get("relevance_scores") or []).get(i, 0)
+        if score > best_score:
+            best, best_score = j, score
+    return best, max(best_score, 0)
+
+
+def match_requirement(text, reqs):
+    """Index of the requirement sharing the most words with text, or None."""
+    from ..retrieval import tokens
+    words = set(tokens(text))
+    best, overlap = None, 0
+    for i, r in enumerate(reqs):
+        n = len(words & set(tokens(r["text"])))
+        if n > overlap:
+            best, overlap = i, n
+    return best
+
+
+def _job_questions(b, judgements, reqs, store, priority):
+    musts = [(i, r) for i, r in enumerate(reqs) if r["priority"] == "must"] or list(enumerate(reqs))
+    for rank, (i, r) in enumerate(musts[:4]):
+        best, best_score = best_for_requirement(judgements, i)
+        if best is None:
+            best_score = -1
+        req = _short(r["text"], 120)
+        jd_ev = store.jd_quote(r["line"])
+        if best is not None and best_score >= 2:
+            b.add(area="job_fit", level=3, project=best["name"], repo=best["repo"], kind="job", req=i,
+                  req_cap=best_score + 1, priority=priority - rank,
+                  question="The job asks for: %s How does %s show this, and what would you do differently in production?"
+                           % (req if req.endswith(".") else req + ".", best["name"]),
+                  reason="Job requirement the project covers (score %d of 3)." % best_score,
+                  evidence=[jd_ev, best["history"]["evidence"]["last"]])
+        else:
+            target = best or (judgements[0] if judgements else None)
+            name = target["name"] if target else "your main project"
+            ev = [jd_ev] + ([target["history"]["evidence"]["last"]] if target and target["repo"] else [])
+            b.add(area="job_fit", level=4, project=name, repo=target["repo"] if target else None, kind="job", req=i,
+                  req_cap=max(best_score, 0) + 1, priority=priority - rank,
+                  question="The job asks for: %s Which part of %s comes closest to this, and what would you add or change "
+                           "so that it fully meets it?" % (req if req.endswith(".") else req + ".", name),
+                  reason="Job requirement the projects show only loosely (best score %d of 3): tests whether the "
+                         "candidate can adapt their work." % max(best_score, 0),
+                  evidence=ev)
+
+
+def build_backlog(judgements, reqs, store, code_indexes, model_items):
+    """All question items, templates and model questions together. Order of items is deterministic."""
+    b = Backlog()
+    with_repo = [j for j in judgements if j["repo"]]
+    top = with_repo[:2]
+    if with_repo:
+        _opener(b, with_repo[0], store, code_indexes.get(with_repo[0]["repo"]), priority=100)
+    elif judgements:
+        b.add(area="understanding", level=1, project=judgements[0]["name"], repo=None, kind="opener", priority=100,
+              question="In a few sentences, what does %s do, and which part of it did you build?" % judgements[0]["name"],
+              reason="Opening question; there is no repository, so the interview is the only check.",
+              evidence=judgements[0]["claims"][0]["evidence"] if judgements[0]["claims"] else [])
+    for n, j in enumerate(with_repo):
+        _flag_questions(b, j, priority=80 - 5 * n)
+    for item in model_items:
+        b.add(**item)
+    for n, j in enumerate(top):
+        _commit_question(b, j, store, priority=55 - 5 * n)
+        _decision_questions(b, j, priority=50 - 5 * n)
+    for n, j in enumerate(judgements):
+        _claim_questions(b, j, priority=45 - 5 * n)
+    if len(with_repo) > 1:
+        _opener(b, with_repo[1], store, code_indexes.get(with_repo[1]["repo"]), priority=30)
+    _job_questions(b, judgements, reqs, store, priority=60)
+    return b.items
+
+
+# ---- model questions ------------------------------------------------------
+
+def points_text(j):
+    lines = ["- " + f["text"] for f in j["flags"] if f["kind"] != "injection"]
+    lines += ["- resume claim (%s): %s" % (c["status"], c["claim"]) for c in j["claims"]]
+    return "\n".join(lines[:12]) or "- none"
+
+
+def request(j, code_index):
+    from .. import prompts, retrieval
+    from .projsummary import facts_text
+    chunks = code_index.overview_chunks(6)
+    for c in j["claims"]:
+        for hit in code_index.search(c["claim"], k=1):
+            if hit not in chunks and len(chunks) < 9:
+                chunks.append(hit)
+    user = prompts.QUESTIONS.format(facts=facts_text(j), points=prompts.data(points_text(j)),
+                                    chunks=prompts.data(retrieval.render(chunks, max_chars=1300)))
+    return {"system": prompts.SYSTEM, "user": user, "max_tokens": 900}, [c["id"] for c in chunks]
+
+
+def parse(text, j, allowed, code_index, store, priority=70):
+    """Model output -> backlog items. Anything not tied to an allowed code excerpt is dropped."""
+    from ..llm import parse_json
+    data = parse_json(text) or {}
+    out = []
+    for n, q in enumerate((data.get("questions") or [])[:8]):
+        if not isinstance(q, dict) or not isinstance(q.get("question"), str):
+            continue
+        area = q.get("area")
+        if area not in ("understanding", "design_reasoning", "ownership"):
+            continue
+        try:
+            level = int(q.get("level"))
+        except (TypeError, ValueError):
+            continue
+        if level < 1 or level > 4:
+            continue
+        chunk_id = str(q.get("chunk", "")).strip("[] ")
+        if chunk_id not in allowed:
+            continue
+        chunk = code_index.by_id(chunk_id)
+        ev = store.code(j["repo"], chunk["path"], chunk["start"], chunk["end"])
+        question = one_line(q["question"], 260)
+        if ev is None or "\n" in question or not question.endswith("?"):
+            continue
+        expect = one_line(q["expect"], 300) if isinstance(q.get("expect"), str) else None
+        out.append({"area": area, "level": level, "project": j["name"], "repo": j["repo"], "kind": "model",
+                    "priority": priority - n, "question": question, "chunks": [chunk_id], "expect": expect,
+                    "reason": "Level %d question on %s lines %d-%d." % (level, ev["path"], ev["start_line"], ev["end_line"]),
+                    "evidence": [ev]})
+    return out
