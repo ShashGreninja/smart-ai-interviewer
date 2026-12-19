@@ -8,7 +8,8 @@ This file only says how to run and test the system.
 
 | Path | What it is |
 | --- | --- |
-| `notebook/interviewer.ipynb` | The submission notebook. Setup cells install the pinned packages and load the model; the last cell is `run(Copilot())`. |
+| `notebook/interviewer.ipynb` | The submission notebook, self-contained: it carries every file of `interviewer/` in its own cells. Built by `tools/build_notebook.py`; never edit its code cells by hand. |
+| `tools/build_notebook.py` | Regenerates the notebook from the package (`--check` tells whether it is out of date). |
 | `interviewer/` | The system. `__init__.py` holds the seven harness methods; `services/` holds one module per step. |
 | `interviewer/heuristics.py` | Every threshold the system uses, with what it measures and where it comes from. |
 | `system.py` | Entry point for the harness's class mode: `--class system.py:Copilot`. |
@@ -18,9 +19,10 @@ This file only says how to run and test the system.
 
 ## Running on Kaggle
 
-1. Attach this repository as a Kaggle dataset (or set `REPO_URL` and `REPO_COMMIT` in the first code cell).
-2. Accelerator: GPU T4. Internet: on (the setup cells install vLLM and download the model).
-3. Run all cells. The candidate, script, mode and output folder come from `HARNESS_CANDIDATE`, `HARNESS_SCRIPT`, `HARNESS_MODE` and `HARNESS_OUT`; `HARNESS_RANK_RUNS` makes the last cell rank instead.
+1. After changing anything in `interviewer/`, run `python tools/build_notebook.py`, then import `notebook/interviewer.ipynb` into Kaggle.
+2. Attach the starter kit as a Kaggle dataset. Nothing else from this repository is needed.
+3. Accelerator: GPU T4. Internet: on (the setup cells install vLLM and download the model).
+4. Run all cells. The candidate, script, mode and output folder come from `HARNESS_CANDIDATE`, `HARNESS_SCRIPT`, `HARNESS_MODE` and `HARNESS_OUT`; `HARNESS_RANK_RUNS` makes the last cell rank instead.
 
 ## Running locally (Linux, macOS or WSL)
 
