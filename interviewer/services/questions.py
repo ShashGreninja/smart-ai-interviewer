@@ -70,10 +70,15 @@ def _opener(b, j, store, code_index, priority):
     elif code_index and code_index.overview_chunks(1):
         c = code_index.overview_chunks(1)[0]
         ev.append(store.code(j["repo"], c["path"], c["start"], c["end"]))
+    overview = (j.get("summary") or {}).get("overview")
+    first = ((j.get("history") or {}).get("first") or {}).get("subject")
+    expect = " ".join(x for x in (
+        ("What the project does, from its code: %s" % overview) if overview else "",
+        ("The first commit was: \"%s\"." % first[:120]) if first else "") if x) or None
     b.add(area="understanding", level=1, project=j["name"], repo=j["repo"], kind="opener", priority=priority,
           question="In a few sentences, what does %s do, and which part of it did you build first?" % j["name"],
           reason="Opening question: level 1 is what the project does; the first part built is an ownership check.",
-          evidence=ev)
+          evidence=ev, expect=expect)
 
 
 def _flag_questions(b, j, priority):
@@ -128,8 +133,10 @@ def _claim_questions(b, j, priority):
         else:
             q = "Your resume says \"%s\" about %s. How did you build that part?" % (claim, j["name"])
             area, level, p, why = "understanding", 2, priority - 2, "There is no repository for this project, so only the interview can check it."
+        expect = ("The repository check found this claim %s: %s" % (c["status"], _short(c.get("why") or "", 200))
+                  if j["repo"] is not None else None)
         b.add(area=area, level=level, project=j["name"], repo=j["repo"], kind="claim", claim=pos, priority=p,
-              question=q, reason=why, evidence=c["evidence"])
+              question=q, reason=why, evidence=c["evidence"], expect=expect)
 
 
 def _commit_question(b, j, store, priority):
