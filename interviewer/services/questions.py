@@ -90,6 +90,12 @@ def _flag_questions(b, j, priority):
         elif kind == "claim_conflict":
             q = ("The code of %s may not do what one resume line says. %s How does it actually work?"
                  % (j["name"], _short(flag["text"], 160)))
+        elif kind == "build_failed":
+            q = ("The recorded build of %s failed%s. What causes that, and how would you fix it?"
+                 % (j["name"], (" with \"%s\"" % _short(flag["line"], 100)) if flag.get("line") else ""))
+        elif kind == "run_failed":
+            q = ("The recorded test run of %s ended%s. Which tests fail, and why?"
+                 % (j["name"], (" with \"%s\"" % _short(flag["line"], 100)) if flag.get("line") else " with an error"))
         else:  # injection text is reported in the notes, not asked about
             continue
         b.add(area="ownership" if flag["area"] == "ownership" else "understanding", level=2, project=j["name"],

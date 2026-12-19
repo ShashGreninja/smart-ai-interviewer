@@ -43,6 +43,12 @@ _WORD_NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
                  "nine": 9, "ten": 10, "a few": 3, "several": 3}
 _UNIT_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
 TEST_CLAIM = re.compile(r"\b(\d{1,5})\s+(?:[\w-]+\s+){0,3}?tests?\b", re.IGNORECASE)
+PASS_CLAIM = re.compile(r"\b(?:all|every)\b[^.;]{0,40}\bpass(?:es|ed|ing)?\b|\b(?:tests?|suite)\b[^.;]{0,30}\b(?:pass(?:es|ing)?|green)\b",
+                        re.IGNORECASE)
+# A line of a build log or run output that says something failed. The last one in a run
+# output is usually the runner's summary ("FAILED (failures=2)", "2 failed").
+FAIL_LINE = re.compile(r"\berror\b|\bFAILED\b|\bfailures?=|\b\d+ (?:failed|failing)\b|^not ok\b|^FAIL\b|Traceback",
+                       re.IGNORECASE)
 
 # Technologies whose use can be checked by searching the code. (label, pattern searched in code and paths)
 TECH = (
@@ -269,7 +275,8 @@ def check_claims(project, repo_name, index, hist, build, store):
         resume_ev = store.resume_quote(line)
         result = None
         if repo_name is not None:
-            result = (_check_tests(text, repo_name, index, run_total, run_quote, store)
+            result = (_check_pass(text, repo_name, build, store)
+                      or _check_tests(text, repo_name, index, run_total, run_quote, store)
                       or _check_solo(text, repo_name, hist)
                       or _check_duration(text, hist, repo_name, store)
                       or _check_tech(text, repo_name, index, hist, store))
@@ -301,8 +308,59 @@ def _check_tests(text, repo_name, index, run_total, run_quote, store):
     if counted < claimed * heuristics.value("test_count_contradiction"):
         return "contradicted", evidence + [store.commit(repo_name, hist_head(index, store))], \
             "%d tests claimed, only %d found in %s." % (claimed, counted, source)
+    if run_total is not None:
+        return "unverifiable", [], ("%d tests claimed, %d ran in the recorded run; the run command may not run every "
+                                    "test, so this is to be checked in the interview." % (claimed, counted))
     return "unverifiable", [], "%d tests claimed, %d found in %s; the gap is within what counting can miss." % (
         claimed, counted, source)
+
+
+def failure_line(path, last=False):
+    """The first (or last) line of a log that says something failed, stripped; None if there is none."""
+    try:
+        lines = [l.strip() for l in read_text(path).split("\n") if l.strip()]
+    except (OSError, TypeError):
+        return None
+    hits = [l for l in lines if FAIL_LINE.search(l)]
+    if not hits:
+        return None
+    return (hits[-1] if last else hits[0])[:160]
+
+
+def _check_pass(text, repo_name, build, store):
+    """A claim that the tests pass, against a recorded run that failed."""
+    if not PASS_CLAIM.search(text) or not build:
+        return None
+    if build["status"] != "success":
+        line = failure_line(build.get("build_log_path"))
+        ev = store.build(repo_name, line) if line else store.build(repo_name)
+        return "contradicted", [ev], "The claim says the tests pass, but the recorded build failed, so no test ran."
+    if build.get("run_exit_code") not in (None, 0):
+        line = failure_line(build.get("run_output_path"), last=True)
+        if line:
+            return "contradicted", [store.build(repo_name, line)], (
+                "The claim says the tests pass, but the recorded run ended with exit code %s (\"%s\")."
+                % (build["run_exit_code"], line))
+    return None
+
+
+def _build_flags(repo_name, build, store):
+    """A failed build or a failed run is a point to ask about, never a verdict: the build was run
+    once, offline, in a fixed image, and the candidate may know exactly why it fails."""
+    if not build:
+        return []
+    if build["status"] != "success":
+        line = failure_line(build.get("build_log_path"))
+        return [{"kind": "build_failed", "area": "understanding", "line": line,
+                 "text": "The recorded build of %s failed%s." % (repo_name, (": \"%s\"" % line) if line else ""),
+                 "evidence": clean([store.build(repo_name, line) if line else store.build(repo_name)])}]
+    if build.get("run_exit_code") not in (None, 0):
+        line = failure_line(build.get("run_output_path"), last=True)
+        return [{"kind": "run_failed", "area": "understanding", "line": line,
+                 "text": "The recorded run of %s ended with exit code %s%s." % (
+                     repo_name, build["run_exit_code"], (": \"%s\"" % line) if line else ""),
+                 "evidence": clean([store.build(repo_name, line) if line else store.build(repo_name)])}]
+    return []
 
 
 def hist_head(index, store):
@@ -459,6 +517,7 @@ def judge_project(project, repos, builds, handles, store):
     flags, used = _history_flags(project, hist, name)
     flags += scan_injection(name, index, store, commits)
     build = builds.get(name)
+    flags += _build_flags(name, build, store)
     claims = check_claims(project, name, index, hist, build, store)
     return {"name": project["name"], "repo": name, "repo_status": status, "build": build,
             "index": index, "history": hist, "claims": claims, "flags": flags, "heuristics": used, "note": None,
