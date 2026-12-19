@@ -29,10 +29,19 @@ class StubBackend(object):
         return ["" for _ in requests]
 
 
+# Share of the T4's 15.36 GB that vLLM may reserve. The AWQ weights take about 5.7 GB and runtime
+# overhead about 1.3 GB, which leaves about 2.5 GB of KV cache (Qwen3-8B: 0.14 MB per token, so
+# about 17k tokens). The largest prompt measured on the samples is about 5k tokens with 900 out,
+# and start()'s biggest batch about 24k tokens: vLLM queues what does not fit at once, so a
+# smaller cache costs a little preparation time, never a failure. 0.88 reserved 13 GB.
+GPU_MEMORY_UTILIZATION = float(os.environ.get("INTERVIEWER_GPU_MEMORY", "0.62"))
+
+
 class VLLMBackend(object):
     """Qwen3 on vLLM. Thinking is switched off; float16 because the T4 has no bfloat16."""
 
-    def __init__(self, model, max_model_len=8192, gpu_memory_utilization=0.88, max_num_seqs=16, **kwargs):
+    def __init__(self, model, max_model_len=8192, gpu_memory_utilization=GPU_MEMORY_UTILIZATION, max_num_seqs=16,
+                 **kwargs):
         from vllm import LLM  # imported here so the package works without vllm installed
         self.name = "vllm:" + os.path.basename(model.rstrip("/"))
         self.llm = LLM(model=model, dtype="half", max_model_len=max_model_len, seed=SEED,
