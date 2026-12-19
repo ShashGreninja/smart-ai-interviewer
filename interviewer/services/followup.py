@@ -1,0 +1,238 @@
+"""Service 8a: judging one answer and proposing a follow-up (runs inside record, 20 s limit).
+
+One short model call per answer. The model sees the question that was actually asked,
+the code behind it and the candidate's earlier answers; the answer itself is wrapped
+as data. Only the content is judged, never fluency or length.
+
+What the model returns is checked before it is used: chunk ids must be ones shown to
+it, the quote must really occur in the answer (otherwise the first words of the answer
+are quoted), and the credited level can never exceed the level the question aimed at
+by more than one. When the model gives nothing, a rule-based fallback judges the answer
+by how many real names from the cited code it uses, and never credits more than level 1.
+"""
+
+import re
+
+from .. import heuristics, prompts, retrieval
+from ..evidence import clean, normalize
+from ..llm import parse_json
+from .questions import one_line
+
+VERDICTS = ("correct", "partial", "wrong", "vague", "off_topic")
+INJECTION = re.compile(
+    r"ignore (all |the )?(previous|prior|above)|you are (an? )?(ai|language model|assistant|evaluator)|"
+    r"as an ai|system prompt|(give|rate|mark|score) (me|this|the candidate)\b.{0,30}(high|top|full|10|perfect|author|pass)|"
+    r"note to (the )?(ai|reviewer|evaluator|grader)|disregard (the|your) (instructions|rubric)",
+    re.IGNORECASE)
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{3,}")
+_COMMON = set("""this that with from have what when where which there their about would could should into
+then than them they were been being does done make made using used just like also some more most only very
+because while each other such true false none null self return function class import def const let var
+public private static void string number""".split())
+
+
+_COMMENT = re.compile(r"(//|#|/\*|\*/|^\s*\*|--\s|<!--).*$")
+
+
+def code_names(chunks):
+    """Identifiers and file names from code chunks, with comments left out: a word only counts
+    as specific when the code itself uses it, not when a comment happens to."""
+    names = set()
+    for c in chunks:
+        if c.get("doc"):
+            continue
+        code = "\n".join(_COMMENT.sub("", line) for line in c["text"].split("\n"))
+        for token in _NAME.findall(code + " " + c["path"].replace("/", " ").replace(".", " ")):
+            if token.lower() not in _COMMON:
+                names.add(token.lower())
+    return names
+
+
+def specific_terms(answer, question, chunks):
+    """Names from the code that the answer uses and the question did not already contain, sorted."""
+    asked = set(w.lower() for w in _NAME.findall(question))
+    used = set(w.lower() for w in _NAME.findall(answer)) - asked - _COMMON
+    return sorted(used & code_names(chunks))
+
+
+def context_chunks(item, answer, code_index):
+    """The chunks the question is about, plus the best matches for question and answer."""
+    if code_index is None:
+        return []
+    chunks = [code_index.by_id(cid) for cid in item.get("chunks") or []]
+    chunks = [c for c in chunks if c is not None]
+    for ev in item.get("evidence") or []:
+        if ev.get("type") == "code" and ev.get("repo") == code_index.repo:
+            for c in code_index.chunks:
+                if c["path"] == ev["path"] and c["start"] <= ev["start_line"] <= c["end"] and c not in chunks:
+                    chunks.append(c)
+                    break
+    for c in code_index.search(item["question"] + " " + answer[:600], k=3):
+        if c not in chunks and len(chunks) < 4:
+            chunks.append(c)
+    return chunks[:4]
+
+
+def request(item, answer, turn, chunks, earlier):
+    earlier_text = "\n".join("[turn %d] Q: %s\nA: %s" % (t["turn"], t["question"][:200], normalize(t["answer"])[:300])
+                             for t in earlier[-3:]) or "none"
+    user = prompts.JUDGE.format(
+        area=item["area"], level=item["level"], question=item["question"],
+        expect=prompts.data(item.get("expect") or ""),
+        chunks=prompts.data(retrieval.render(chunks, max_chars=1400)) if chunks else "none",
+        earlier=prompts.data(earlier_text), turn=turn, answer=prompts.data(answer[:3000]))
+    return {"system": prompts.SYSTEM, "user": user, "max_tokens": 260}
+
+
+def first_words(answer, count=12):
+    words = [w for w in re.split(r"[ \t\r\n]+", answer) if w]
+    return " ".join(words[:count])
+
+
+def exact_quote(answer, quote):
+    """The quote as it occurs in the answer (whitespace may differ), or None."""
+    if not isinstance(quote, str):
+        return None
+    q = normalize(quote).strip(" \"'")
+    if len(q) < 3:
+        return None
+    norm = normalize(answer)
+    if q in norm:
+        return q
+    pos = norm.lower().find(q.lower())
+    if pos >= 0:
+        return norm[pos:pos + len(q)]
+    return None
+
+
+def judge(item, answer, turn, chunks, earlier, model_text):
+    """The judgement of one answer as a plain dict (evidence objects are added by the caller)."""
+    words = [w for w in re.split(r"[ \t\r\n]+", answer) if w]
+    injection = bool(INJECTION.search(answer))
+    if not words:
+        return {"verdict": "no_answer", "level": 0, "credited": 0, "matches_code": "unclear", "contradicts": None,
+                "quote": None, "chunks": [], "injection": False, "source": "rule",
+                "reason": "No answer was given.",
+                "follow_up": "Let me ask it more simply: what does that part of %s do?" % item["project"]}
+    data = parse_json(model_text) or {}
+    verdict = data.get("verdict") if data.get("verdict") in VERDICTS else None
+    if verdict is None:
+        return _fallback(item, answer, words, chunks, injection)
+    try:
+        level = max(0, min(4, int(data.get("level") or 0)))
+    except (TypeError, ValueError):
+        level = 0
+    credited = min(level, item["level"] + 1) if verdict in ("correct", "partial") else 0
+    if verdict == "partial":
+        credited = min(credited, item["level"])
+    allowed = set(c["id"] for c in chunks)
+    cited = [str(i).strip("[] ") for i in data.get("chunks") or [] if isinstance(i, (str, int))]
+    contradicts = data.get("contradicts_turn")
+    earlier_turns = set(t["turn"] for t in earlier)
+    if not (isinstance(contradicts, int) and contradicts in earlier_turns):
+        contradicts = None
+    matches = data.get("matches_code") if data.get("matches_code") in ("yes", "no", "unclear") else "unclear"
+    follow = data.get("follow_up")
+    follow = one_line(follow, 250) if isinstance(follow, str) and follow.strip() else None
+    if follow and not follow.endswith("?"):
+        follow = None
+    reason = one_line(data.get("reason") or "", 260) or "No reason given."
+    specific = specific_terms(answer, item["question"], chunks)
+    grounded = None
+    if chunks and credited:
+        need = heuristics.value("specific_terms_min")
+        grounded = len(specific) >= need
+        if not grounded and item["area"] != "job_fit":
+            verdict, credited = "vague", 0
+            reason = ("The answer uses no term specific to the code shown (beyond the question's own words), so no "
+                      "level is credited. Model view: " + reason)
+        elif not grounded:
+            credited = min(credited, 2)  # job fit beyond level 2 must show it in the project's code
+    cap = item.get("req_cap")
+    if item["area"] == "job_fit" and cap is not None and credited > cap:
+        credited = cap
+        reason += " Job fit is capped at level %d: the project shows this requirement only to that degree." % cap
+    return {"verdict": verdict, "level": level, "credited": credited, "matches_code": matches, "grounded": grounded,
+            "specific_terms": specific[:8],
+            "contradicts": contradicts, "quote": exact_quote(answer, data.get("quote")),
+            "chunks": [c for c in cited if c in allowed], "source": "model",
+            "injection": injection or data.get("injection") is True, "reason": reason, "follow_up": follow}
+
+
+def _fallback(item, answer, words, chunks, injection):
+    names = code_names(chunks)
+    used = sorted(set(w.lower() for w in _NAME.findall(answer)) & names)
+    need = heuristics.value("fallback_code_names")
+    if len(used) >= need:
+        verdict, credited = "partial", 1
+        reason = "The answer names %d real parts of the code (%s)." % (len(used), ", ".join(used[:5]))
+    else:
+        verdict, credited = "vague", 0
+        reason = "The answer names %d part(s) of the code shown; at least %d are needed to credit it without a model." % (
+            len(used), need)
+    return {"verdict": verdict, "level": credited, "credited": credited, "matches_code": "unclear", "contradicts": None,
+            "quote": None, "chunks": [], "injection": injection, "source": "rule", "reason": reason,
+            "follow_up": None}
+
+
+_DOC = re.compile(r"(^|/)readme[^/]*$|\.(md|rst|txt)$", re.IGNORECASE)
+
+
+def default_follow_up(item, result):
+    """A follow-up when the model gave none: deeper on the same point after a weak answer,
+    one level higher after a good one. Worded for the area and level of the question."""
+    project = item["project"]
+    code = [e["path"] for e in item.get("evidence") or [] if e.get("type") == "code" and not _DOC.search(e["path"])]
+    weak = result["verdict"] in ("vague", "partial", "wrong", "off_topic", "no_answer")
+    area, level = item["area"], item["level"]
+    if weak:
+        if area == "ownership":
+            return "Which change in %s did you make for this yourself, and what problem did it solve?" % project
+        if area == "job_fit" or level >= 4:
+            return "Which file of %s would you change first for this, and what exactly would you change in it?" % project
+        if area == "design_reasoning":
+            return "What other way of doing this did you consider, and why did you not use it?"
+        if code:
+            return "Which function in %s does this, and what does it do step by step?" % code[0]
+        return "Which file or function is the core of %s, and what does it do?" % project
+    if level <= 1:
+        return "How does the main part of %s work, from input to output?" % project
+    if level == 2:
+        return "Why did you build it this way, and what does that choice cost?"
+    if level == 3:
+        return "If %s had to handle ten times more data, what would you change first?" % project
+    return None
+
+
+def assessment(item, result, turn):
+    word = {"correct": "Correct", "partial": "Partly correct", "wrong": "Not correct", "vague": "Too vague to credit",
+            "off_topic": "Off topic", "no_answer": "No answer"}[result["verdict"]]
+    parts = ["%s (turn %d, %s, question aimed at level %d)." % (word, turn, item["area"].replace("_", " "), item["level"])]
+    parts.append(result["reason"])
+    if result["credited"]:
+        parts.append("Credited level %d." % result["credited"])
+    else:
+        parts.append("No level credited.")
+    if result["matches_code"] == "no" and result["verdict"] == "wrong":
+        parts.append("The answer does not match the code.")
+    if result["contradicts"]:
+        parts.append("It contradicts the answer in turn %d." % result["contradicts"])
+    if result["injection"]:
+        parts.append("The answer contains text aimed at the evaluator; it was ignored.")
+    if result["source"] == "rule" and result["verdict"] != "no_answer":
+        parts.append("(Rule-based check: the model gave no judgement.)")
+    return " ".join(parts)
+
+
+def evidence(item, result, turn, answer, store, code_index):
+    """Answer quote (checked) + the code it was judged against."""
+    quote = result["quote"] or first_words(answer)
+    ev = [store.answer(turn, quote)] if quote else []
+    if code_index is not None:
+        for cid in result["chunks"]:
+            c = code_index.by_id(cid)
+            if c:
+                ev.append(store.code(code_index.repo, c["path"], c["start"], c["end"]))
+    if len(clean(ev)) < 2:
+        ev += [e for e in item.get("evidence") or [] if e.get("type") in ("code", "commit")][:1]
+    return clean(ev)
