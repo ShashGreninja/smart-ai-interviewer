@@ -92,6 +92,61 @@ def _count_tests(lines, lang):
     return 0, None
 
 
+def facts_text(j):
+    """Computed facts about a project, given to the model as reliable context."""
+    index, hist, build = j["index"], j["history"], j["build"]
+    langs = ", ".join("%s (%d lines)" % kv for kv in sorted(index["languages"].items(), key=lambda kv: (-kv[1], kv[0]))[:5])
+    lines = [
+        "Languages: %s" % (langs or "unknown"),
+        "Commits: %d on %d day(s), %s to %s" % (hist["commit_count"], hist["active_days"], hist["first_date"], hist["last_date"]),
+        "Test functions found: %d in %d file(s)" % (index["test_count"], len(index["test_files"])),
+    ]
+    if build:
+        lines.append("Build: %s (`%s`)" % (build["status"], build["build_command"]))
+    return "\n".join(lines)
+
+
+def summary_request(j, cindex):
+    from .. import prompts, retrieval
+    chunks = cindex.overview_chunks(k=8)
+    user = prompts.SUMMARY.format(
+        tree=prompts.data(retrieval.tree(j["index"]["files"])),
+        facts=facts_text(j),
+        chunks=prompts.data(retrieval.render(chunks, max_chars=1800)),
+    )
+    return {"system": prompts.SYSTEM, "user": user, "max_tokens": 700}
+
+
+def parse_summary(text, j, cindex, store):
+    """Model output -> checked summary. Unknown chunk ids and unused technologies are dropped."""
+    from ..llm import parse_json
+    out = {"overview": None, "technologies": [], "decisions": [], "ask_about": []}
+    data = parse_json(text) or {}
+    overview = data.get("overview")
+    if isinstance(overview, str) and overview.strip():
+        out["overview"] = " ".join(overview.split())[:600]
+    haystack = "\n".join(c["text"].lower() + "\n" + c["path"].lower() for c in cindex.chunks)
+    langs = set(k.lower() for k in j["index"]["languages"])
+    for tech in data.get("technologies") or []:
+        if isinstance(tech, str) and tech.strip():
+            t = tech.strip()[:40]
+            if (t.lower() in langs or t.lower() in haystack) and t not in out["technologies"]:
+                out["technologies"].append(t)
+    for key, dest in (("key_decisions", "decisions"), ("ask_about", "ask_about")):
+        field = "decision" if key == "key_decisions" else "point"
+        for item in (data.get(key) or [])[:6]:
+            if not isinstance(item, dict) or not isinstance(item.get(field), str):
+                continue
+            chunk = cindex.by_id(str(item.get("chunk", "")).strip("[] "))
+            if chunk is None:
+                continue
+            ev = store.code(j["repo"], chunk["path"], chunk["start"], chunk["end"])
+            if ev is None:
+                continue
+            out[dest].append({"text": " ".join(item[field].split())[:300], "evidence": [ev], "chunk": chunk["id"]})
+    return out
+
+
 def run_test_total(text):
     """(total, quote) from a run output: a runner's total line, or else the per-test lines counted."""
     if not text:

@@ -62,6 +62,8 @@ def statements(j, store):
             text = "Build `%s` failed with exit code %s, so nothing was run." % (
                 build["build_command"], build["build_exit_code"])
         out.append({"text": text, "evidence": clean([_first_log_line(store, repo, build)])})
+    for d in (j.get("summary") or {}).get("decisions", []):
+        out.append({"text": "Design choice: " + d["text"], "evidence": d["evidence"]})
     for flag in j["flags"]:
         if flag["evidence"]:
             out.append({"text": "Check: " + flag["text"], "evidence": flag["evidence"]})
@@ -72,9 +74,15 @@ def overview(j):
     if j["repo"] is None:
         return REPO_STATUS_TEXT[j["repo_status"]] + " Only the resume text is available for this project."
     index, hist = j["index"], j["history"]
-    return "%s project with %d file(s), %d commit(s) from %s to %s, %d test(s) found." % (
+    facts = "%s project with %d file(s), %d commit(s) from %s to %s, %d test(s) found." % (
         index["main_language"] or "Unknown-language", len(index["files"]), hist["commit_count"],
         hist["first_date"], hist["last_date"], index["test_count"])
+    summary = j.get("summary") or {}
+    parts = [summary["overview"]] if summary.get("overview") else []
+    if summary.get("technologies"):
+        parts.append("Uses: %s." % ", ".join(summary["technologies"][:8]))
+    parts.append(facts)
+    return " ".join(parts)
 
 
 def plan(judgements, reqs):

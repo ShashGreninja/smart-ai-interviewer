@@ -1,33 +1,156 @@
 """LLM backends behind one small interface.
 
-`generate(prompts, max_tokens)` takes a list of prompts and returns a list of
-completions in the same order. Decoding is greedy, so the same prompt gives the
-same text. Every service must still work when a backend returns an empty string
-(the StubBackend does exactly that), falling back to its deterministic result.
+    backend.generate(requests) -> list of completions, same order
 
-The vLLM backend is added in milestone 2 and is only used on the GPU machine.
+A request is {"system": str, "user": str, "max_tokens": int}. Decoding is greedy
+(temperature 0, fixed seed) so the same prompts give the same text. Every service
+must still work when a completion is empty (the StubBackend returns only empty
+strings), falling back to its rule-based result.
+
+Backends:
+  StubBackend    no model; local runs and tests
+  VLLMBackend    the submission: vLLM on the T4, loaded once in a notebook setup cell
+  OllamaBackend  development only: a local Ollama server on this machine
 """
+
+import json
+import os
+import re
+import sys
+import time
+
+SEED = 0
 
 
 class StubBackend(object):
-    """No model: used for local runs and tests. Services fall back to rule-based output."""
-
     name = "stub"
 
-    def generate(self, prompts, max_tokens=256):
-        return ["" for _ in prompts]
+    def generate(self, requests):
+        return ["" for _ in requests]
+
+
+class VLLMBackend(object):
+    """Qwen3 on vLLM. Thinking is switched off; float16 because the T4 has no bfloat16."""
+
+    def __init__(self, model, max_model_len=8192, gpu_memory_utilization=0.88, max_num_seqs=16, **kwargs):
+        from vllm import LLM  # imported here so the package works without vllm installed
+        self.name = "vllm:" + os.path.basename(model.rstrip("/"))
+        self.llm = LLM(model=model, dtype="half", max_model_len=max_model_len, seed=SEED,
+                       gpu_memory_utilization=gpu_memory_utilization, max_num_seqs=max_num_seqs,
+                       enable_prefix_caching=True, **kwargs)
+
+    def generate(self, requests):
+        from vllm import SamplingParams
+        if not requests:
+            return []
+        conversations = [_messages(r) for r in requests]
+        # One SamplingParams per request keeps max_tokens per prompt; order is preserved by vLLM.
+        params = [SamplingParams(temperature=0.0, top_p=1.0, seed=SEED, max_tokens=r.get("max_tokens", 512))
+                  for r in requests]
+        outputs = self.llm.chat(conversations, params, use_tqdm=False,
+                                chat_template_kwargs={"enable_thinking": False})
+        return [strip_thinking(o.outputs[0].text) for o in outputs]
+
+
+class OllamaBackend(object):
+    """Development backend: a local Ollama server (never used in the submission)."""
+
+    def __init__(self, model="qwen3:4b", host="http://127.0.0.1:11434", num_ctx=8192):
+        self.name = "ollama:" + model
+        self.model, self.host, self.num_ctx = model, host.rstrip("/"), num_ctx
+
+    def generate(self, requests):
+        import urllib.request
+        out = []
+        for r in requests:
+            body = {"model": self.model, "messages": _messages(r), "stream": False, "think": False,
+                    "format": "json",
+                    "options": {"temperature": 0, "seed": SEED, "num_predict": r.get("max_tokens", 512),
+                                "num_ctx": self.num_ctx}}
+            req = urllib.request.Request(self.host + "/api/chat", data=json.dumps(body).encode("utf-8"),
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                out.append(strip_thinking(json.loads(resp.read().decode("utf-8"))["message"]["content"]))
+        return out
+
+
+def _messages(request):
+    return [{"role": "system", "content": request["system"]}, {"role": "user", "content": request["user"]}]
+
+
+def strip_thinking(text):
+    return re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
+
+
+def parse_json(text):
+    """The first JSON object in a completion, or None. Tolerates code fences and text around it."""
+    if not text:
+        return None
+    start = text.find("{")
+    while start != -1:
+        depth, in_str, esc = 0, False, False
+        for i in range(start, len(text)):
+            ch = text[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            elif ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        value = json.loads(text[start:i + 1])
+                        return value if isinstance(value, dict) else None
+                    except ValueError:
+                        break
+        start = text.find("{", start + 1)
+    return None
+
+
+class Timed(object):
+    """Wraps a backend and logs call counts and times to stderr (for the latency report)."""
+
+    def __init__(self, backend):
+        self.backend, self.name = backend, backend.name
+        self.calls, self.seconds = 0, 0.0
+
+    def generate(self, requests):
+        t = time.time()
+        out = self.backend.generate(requests)
+        dt = time.time() - t
+        self.calls += 1
+        self.seconds += dt
+        print("[llm] %s: %d prompt(s) in %.2fs" % (self.name, len(requests), dt), file=sys.stderr)
+        return out
 
 
 _DEFAULT = None
 
 
+def from_env():
+    """INTERVIEWER_BACKEND = stub (default) | ollama:<model> | vllm:<model path or id>."""
+    spec = os.environ.get("INTERVIEWER_BACKEND", "stub")
+    if spec.startswith("ollama:"):
+        return OllamaBackend(spec.split(":", 1)[1])
+    if spec.startswith("vllm:"):
+        return VLLMBackend(spec.split(":", 1)[1])
+    return StubBackend()
+
+
 def default_backend():
     global _DEFAULT
     if _DEFAULT is None:
-        _DEFAULT = StubBackend()
+        _DEFAULT = Timed(from_env())
     return _DEFAULT
 
 
 def set_default_backend(backend):
     global _DEFAULT
-    _DEFAULT = backend
+    _DEFAULT = backend if isinstance(backend, Timed) else Timed(backend)

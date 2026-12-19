@@ -360,6 +360,85 @@ def _check_tech(text, repo_name, index, hist, store):
             % ", ".join(label for label, _ in mentioned))
 
 
+def claim_requests(j, cindex):
+    """(claim position, request) for each claim the rules left unverifiable, with retrieved code."""
+    from .. import prompts, retrieval
+    out = []
+    if j["repo"] is None:
+        return out
+    for pos, c in enumerate(j["claims"]):
+        if c["status"] != "unverifiable":
+            continue
+        chunks = cindex.search(c["claim"], k=4)
+        if not chunks:
+            continue
+        user = prompts.CLAIM.format(claim=prompts.data(c["claim"]),
+                                    chunks=prompts.data(retrieval.render(chunks, max_chars=1600)))
+        out.append((pos, {"system": prompts.SYSTEM, "user": user, "max_tokens": 160,
+                          "allowed": [ch["id"] for ch in chunks]}))
+    return out
+
+
+def apply_claim_result(j, pos, text, allowed, cindex, store):
+    """A model may verify a claim with the code it cites. It may NOT contradict one on its own:
+    a "conflicts" answer only adds a point to check in the interview (false accusations cost most)."""
+    from ..llm import parse_json
+    data = parse_json(text) or {}
+    verdict = data.get("verdict")
+    ids = [str(i).strip("[] ") for i in (data.get("chunks") or []) if isinstance(i, (str, int))]
+    evidence = []
+    for chunk_id in ids:
+        if chunk_id in allowed:
+            chunk = cindex.by_id(chunk_id)
+            evidence.append(store.code(j["repo"], chunk["path"], chunk["start"], chunk["end"]))
+    evidence = clean(evidence)
+    why = " ".join(str(data.get("why") or "").split())[:240]
+    claim = j["claims"][pos]
+    if verdict == "supported" and evidence:
+        claim["status"] = "verified"
+        claim["why"] = "The code shows it: " + (why or "see the cited lines.")
+        claim["evidence"] = clean(evidence + claim["evidence"])
+        claim["checked_by"] = "model"
+        _blame_check(j, claim, evidence, store)
+    elif verdict == "conflicts" and evidence:
+        j["flags"].append({"kind": "claim_conflict", "area": "understanding",
+                           "text": "The code may not match the claim \"%s\": %s" % (claim["claim"][:120], why),
+                           "evidence": evidence})
+
+
+def _blame_check(j, claim, code_evidence, store):
+    """Who wrote the lines that show a claim. In a shared repository, a claim whose code was
+    written by other accounts becomes a point to probe (not a verdict: blame shows the last edit)."""
+    hist = j["history"]
+    if not hist["handle_known"] or hist["author_count"] < 2:
+        return
+    handles = j["handles"]
+    lines = []
+    for ev in code_evidence:
+        try:
+            lines += gitrepo.blame(store.repo_paths[j["repo"]], ev["path"], ev["start_line"], ev["end_line"])
+        except RuntimeError:
+            pass
+    if not lines:
+        return
+    mine = sum(1 for _sha, email in lines if _author_key(email) in handles)
+    share = mine / float(len(lines))
+    claim["code_share_by_candidate"] = round(share, 2)
+    j["heuristics"].append(heuristics.entry(
+        "claim_code_share", round(share, 2),
+        "the cited code was mostly written by other accounts" if share < heuristics.value("claim_code_share")
+        else "the cited code was mostly written by the candidate's account", "%s: %s" % (j["repo"], claim["claim"][:60])))
+    if share < heuristics.value("claim_code_share"):
+        others = []
+        for sha, email in lines:
+            if _author_key(email) not in handles and sha not in others:
+                others.append(sha)
+        j["flags"].append({"kind": "claim_by_others", "area": "ownership",
+                           "text": "The code behind the claim \"%s\" was last written by other accounts (%d%% of its lines by "
+                                   "the candidate's account)." % (claim["claim"][:100], int(round(share * 100))),
+                           "evidence": clean([store.commit(j["repo"], s) for s in others[:3]] + code_evidence[:1])})
+
+
 def judge_project(project, repos, builds, handles, store):
     """Full judgement of one resume project."""
     repo, status = match_repo(project, repos)
@@ -379,4 +458,5 @@ def judge_project(project, repos, builds, handles, store):
     build = builds.get(name)
     claims = check_claims(project, name, index, hist, build, store)
     return {"name": project["name"], "repo": name, "repo_status": status, "build": build,
-            "index": index, "history": hist, "claims": claims, "flags": flags, "heuristics": used, "note": None}
+            "index": index, "history": hist, "claims": claims, "flags": flags, "heuristics": used, "note": None,
+            "handles": [h.lower() for h in handles]}

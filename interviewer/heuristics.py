@@ -37,6 +37,13 @@ THRESHOLDS = {
         "source": "Design choice: a history shorter than a quarter of the claimed working period does not "
                   "support the claimed duration.",
     },
+    "claim_code_share": {
+        "value": 0.5,
+        "measures": "Share of the lines behind a verified claim that git blame gives to the candidate's account",
+        "source": "Design choice: in a shared repository, a claim of building a part whose lines were mostly last "
+                  "written by others needs checking. Blame shows the last edit only, so this is a point to probe, "
+                  "not a verdict.",
+    },
     "test_count_tolerance": {
         "value": 0.1,
         "measures": "Relative difference between the number of tests claimed and the number counted",

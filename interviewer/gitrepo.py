@@ -45,6 +45,18 @@ def is_binary(data):
     return b"\0" in data[:8000]
 
 
+def blame(repo_path, path, start, end):
+    """[(commit sha, author email)] for each line start..end of a file on main."""
+    out = git(repo_path, "blame", "--line-porcelain", "-L", "%d,%d" % (start, end), "main", "--", path)
+    result, sha = [], None
+    for line in out.decode("utf-8", "replace").split("\n"):
+        if len(line) >= 40 and " " in line and all(ch in "0123456789abcdef" for ch in line[:40]):
+            sha = line[:40]
+        elif line.startswith("author-mail "):
+            result.append((sha, line[len("author-mail "):].strip("<> ").lower()))
+    return result
+
+
 def commits(repo_path):
     """Commits on main, oldest first, with their line counts.
 

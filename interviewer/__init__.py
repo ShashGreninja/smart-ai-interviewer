@@ -1,17 +1,21 @@
 """AI interviewer: the seven harness methods, wired to the services.
 
-Milestone 1: start() runs the real preparation (resume parsing, repository
-judgement, brief). The interview methods are interim placeholders that keep the
+start() runs the real preparation: resume parsing, repository judgement, then
+two batched model calls (project summaries + claim checks, then relevance), then
+the brief. The interview methods are interim placeholders that keep the
 format valid; they are replaced by the question backlog, the answer judge and
 the report/ranking services in later milestones.
 """
 
 import re
 
+from . import llm
 from .evidence import EvidenceStore, clean, read_text
+from .retrieval import CodeIndex
 from .services import brief as brief_service
 from .services import candidate as candidate_service
 from .services import jd as jd_service
+from .services import judgement, projsummary, relevance
 from .services.judgement import judge_project
 
 QUESTION_LIMIT = 10
@@ -47,10 +51,54 @@ class Copilot(object):
                     stub["name"] += " (repository)"
                 self.judgements.append(judge_project(stub, repos, builds, handles, self.store))
 
+        self._model_pass()
         skills = candidate_service.skills_lines(parsed["info"])
         self.turns = []
         self.question = ""
         return brief_service.build_brief(parsed, self.judgements, self.requirements, skills, self.store)
+
+    def _model_pass(self):
+        """Two batched model calls: (A) project summaries + claim checks, (B) relevance.
+
+        Batching keeps preparation fast on the GPU; the order of prompts is fixed, so the
+        same input gives the same batch every run.
+        """
+        backend = llm.default_backend()
+        with_repo = [j for j in self.judgements if j["repo"]]
+        self.code_indexes = dict((j["repo"], CodeIndex(j["repo"], j["index"]["files"], self.store)) for j in with_repo)
+
+        requests, slots = [], []
+        for j in with_repo:
+            ci = self.code_indexes[j["repo"]]
+            requests.append(projsummary.summary_request(j, ci))
+            slots.append(("summary", j, None, None))
+            for pos, req in judgement.claim_requests(j, ci):
+                requests.append(req)
+                slots.append(("claim", j, pos, req["allowed"]))
+        outputs = backend.generate(requests) if requests else []
+        for (kind, j, pos, allowed), text in zip(slots, outputs):
+            ci = self.code_indexes[j["repo"]]
+            if kind == "summary":
+                j["summary"] = projsummary.parse_summary(text, j, ci, self.store)
+            else:
+                judgement.apply_claim_result(j, pos, text, allowed, ci, self.store)
+
+        reqs = self.requirements
+        if reqs and with_repo:
+            outputs = backend.generate([relevance.request(j, j["summary"], reqs) for j in with_repo])
+            for j, text in zip(with_repo, outputs):
+                scores = relevance.parse(text, j, j["summary"], reqs)
+                j["relevance_scores"] = scores
+                j["relevance"] = relevance.overall(scores, reqs)
+                j["relevance_text"] = relevance.describe(scores, reqs, j["relevance"])
+        for j in self.judgements:
+            j.setdefault("summary", {"overview": None, "technologies": [], "decisions": [], "ask_about": []})
+            j.setdefault("relevance", 0.0)
+            if j["repo"] is None:
+                j["relevance_text"] = "Not scored: there is no repository to judge it from."
+            j.setdefault("relevance_text", "Not scored: the job description lists no requirements.")
+        order = dict((id(j), i) for i, j in enumerate(self.judgements))
+        self.judgements.sort(key=lambda j: (j["repo"] is None, -j["relevance"], order[id(j)]))
 
     # ---- interview (interim) -------------------------------------------
     def suggest(self):
