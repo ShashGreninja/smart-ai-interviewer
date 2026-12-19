@@ -16,3 +16,6 @@ __pycache__/
 
 # upload bundles
 dist/
+
+# generated test candidates (tests/make_candidates.py)
+tests/candidates/
