@@ -28,7 +28,8 @@ MODEL_REVISION = "4da05a8edb55c6046cce958586c33b61da07bb79"
 def package_files():
     out = []
     for folder, subfolders, files in os.walk(os.path.join(ROOT, PACKAGE)):
-        subfolders[:] = sorted(d for d in subfolders if d != "__pycache__")
+        # bonus/ is the separate sourcing pipeline (it uses the internet); the interview never imports it
+        subfolders[:] = sorted(d for d in subfolders if d not in ("__pycache__", "bonus"))
         out += [os.path.relpath(os.path.join(folder, f), ROOT).replace(os.sep, "/")
                 for f in sorted(files) if f.endswith(".py")]
     # __init__ of the package last among its files reads best: services first, glue at the end

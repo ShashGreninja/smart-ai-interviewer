@@ -41,6 +41,20 @@ class Notebook(unittest.TestCase):
         for word in ("REPO_URL", "INTERVIEWER_DIR", "ai-interviewer-code", "smart-ai-interviewer", "git clone"):
             self.assertNotIn(word, text)
 
+    def test_the_interview_notebook_carries_no_network_code(self):
+        files = build_notebook.embedded(self.nb)
+        self.assertFalse([p for p in files if "/bonus/" in p])
+        # (llm.py's urllib is the local Ollama backend used in development; the notebook uses vLLM)
+        self.assertFalse([p for p, body in files.items() if "api.github.com" in body])
+
+
+class BonusNotebook(unittest.TestCase):
+    def test_up_to_date(self):
+        import build_bonus_notebook
+        with open(build_bonus_notebook.OUT, encoding="utf-8") as f:
+            self.assertEqual(f.read(), build_bonus_notebook.render(),
+                             "notebook/bonus_sourcing.ipynb is out of date: run python tools/build_bonus_notebook.py")
+
 
 if __name__ == "__main__":
     unittest.main()
