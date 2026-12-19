@@ -1,10 +1,11 @@
 """AI interviewer: the seven harness methods, wired to the services.
 
-start() runs the real preparation: resume parsing, repository judgement, then
-two batched model calls (project summaries + claim checks, then relevance), then
-the brief. The interview methods are interim placeholders that keep the
-format valid; they are replaced by the question backlog, the answer judge and
-the report/ranking services in later milestones.
+start()   resume parsing, repository judgement, two batched model calls (A: project
+          summaries + claim checks; B: relevance + interview questions), the
+          question backlog, then the brief.
+suggest() / asked()   rule-based question selection (services/interview.py).
+record()  one short model call judging the answer (services/followup.py).
+notes() / report() / rank()   rule-based, no model.
 """
 
 import sys
@@ -16,6 +17,8 @@ from .services import brief as brief_service
 from .services import candidate as candidate_service
 from .services import jd as jd_service
 from .services import notes as notes_service
+from .services import ranking as ranking_service
+from .services import report as report_service
 from .services import followup, interview, judgement, projsummary, questions, relevance
 from .services.judgement import judge_project
 
@@ -150,30 +153,8 @@ class Copilot(object):
 
     def report(self):
         llm.log_resources("report")
-        self.turns = self.interview.turns
-        answers = clean([e for t in self.turns for e in t["evidence"] if e["type"] == "answer"])
-        no_level = {"level": None, "evidence": []}
-        projects = []
-        heuristics = []
-        for j in self.judgements:
-            ev = []
-            if j["repo"]:
-                ev = clean([j["history"]["evidence"]["first"], j["history"]["evidence"]["last"]])
-            projects.append({"name": j["name"], "repo": j["repo"], "verdict": "Inconclusive", "evidence": ev})
-            heuristics.extend(j["heuristics"])
-        return {
-            "verdict": "Inconclusive",
-            "evidence": answers,
-            "summary": "Interim report: answers are not judged yet, so the verdict is Inconclusive and every level is null "
-                       "because the areas were not assessed. %d answer(s) recorded." % len(self.turns),
-            "projects": projects,
-            "skills": {"ownership": dict(no_level), "understanding": dict(no_level), "design_reasoning": dict(no_level)},
-            "job_fit": [{"requirement": r["text"], "level": None,
-                         "evidence": clean([self.store.jd_quote(r["line"])])} for r in self.requirements],
-            "heuristics": heuristics,
-        }
+        return report_service.build(self.judgements, self.interview.turns, self.requirements, self.store)
 
-    # ---- ranking (interim) ---------------------------------------------
+    # ---- ranking ----------------------------------------------------------
     def rank(self, job_description, reports):
-        return {"ranking": [{"candidate": e["candidate"], "reason": "Interim: ranking is added in a later milestone; order kept."}
-                            for e in sorted(reports, key=lambda e: e["candidate"])]}
+        return ranking_service.rank(read_text(job_description["path"]), reports)
