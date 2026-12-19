@@ -31,7 +31,8 @@ _LEVEL_WORDS = (
 _AREA_WORDS = (  # first match wins: a "why" question is design reasoning even when it says "write"
     ("job_fit", re.compile(r"\b(job|role|requirement|production|company|position|experience with|at work)\b", re.I)),
     ("design_reasoning", re.compile(r"\b(why|trade-?off|design|choose|chose|alternative|instead|would you change|scale)\w*", re.I)),
-    ("ownership", re.compile(r"\b(commit|history|wrote|write|yourself|who|contribut|team|built first|git|own)\w*", re.I)),
+    ("ownership", re.compile(r"\b(commit|history|wrote|write|yourself|who|contribut|team|built first|git|own|"
+                             r"anyone else|work(?:ed)? on|your part|alone|helped|by yourself)\w*", re.I)),
 )
 
 
@@ -91,6 +92,10 @@ class Interview(object):
         root = item.get("root", item["id"])
         if last["verdict"] not in ("vague", "partial", "wrong", "no_answer", "off_topic") or not last.get("follow_up"):
             return None
+        if last["injection"]:
+            return None  # an answer aimed at the evaluator gets no second chance on the same point
+        if _similar(last["follow_up"], last["question"]) >= 0.5:
+            return None  # the same question in other words would not tell anything new
         if self.follow_ups.get(root, 0) >= heuristics.value("deeper_follow_ups"):
             return None
         if len(self.turns) >= QUESTION_LIMIT - 1 and any(self.asked_in(a) == 0 for a in AREAS):
