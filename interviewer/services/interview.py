@@ -1,0 +1,204 @@
+"""Service 7: choosing the next question (suggest) and following the interviewer (asked).
+
+Everything here is rule-based and fast; no model call. The selection is deterministic:
+
+1. After a vague, partial, wrong or empty answer, the next question digs into the same
+   point once (the judge's follow-up), so a terse author gets a second chance and a
+   non-author gets a sharper question.
+2. Otherwise the area with the most unused budget goes next (plan: ownership 3,
+   understanding 2, design reasoning 3, job fit 2), and within it the item closest to one
+   level above what the candidate has already shown, by priority, then by id.
+3. When the interviewer asks their own question, it is matched to a backlog item or
+   classified by keywords, and it counts towards coverage like a suggested question.
+4. In AI-only mode the interview ends when every area has a judged answer and enough
+   evidence (see heuristics: ai_only_min_turns), or after 10 questions.
+"""
+
+import re
+
+from .. import heuristics
+from ..retrieval import tokens
+from .questions import AREAS, best_for_requirement, match_requirement, one_line
+
+QUESTION_LIMIT = 10
+BUDGET = {"ownership": 3, "understanding": 2, "design_reasoning": 3, "job_fit": 2}
+FIRST_LEVEL = {"ownership": 2, "understanding": 1, "design_reasoning": 3, "job_fit": 3}
+_LEVEL_WORDS = (
+    (4, re.compile(r"\b(what if|if you had to|would you change|how would you|extend|scale|ten times|10x|new constraint|adapt)\b", re.I)),
+    (3, re.compile(r"\b(why|trade-?offs?|instead of|alternative|choose|chose|decid)\w*", re.I)),
+    (2, re.compile(r"\b(how|walk me through|step by step|explain|what happens)\b", re.I)),
+)
+_AREA_WORDS = (  # first match wins: a "why" question is design reasoning even when it says "write"
+    ("job_fit", re.compile(r"\b(job|role|requirement|production|company|position|experience with|at work)\b", re.I)),
+    ("design_reasoning", re.compile(r"\b(why|trade-?off|design|choose|chose|alternative|instead|would you change|scale)\w*", re.I)),
+    ("ownership", re.compile(r"\b(commit|history|wrote|write|yourself|who|contribut|team|built first|git|own)\w*", re.I)),
+)
+
+
+class Interview(object):
+    def __init__(self, items, judgements, reqs, mode):
+        self.items = items
+        self.judgements = judgements
+        self.reqs = reqs
+        self.mode = mode
+        self.turns = []            # judged turns, see record in the Copilot
+        self.used = set()          # item ids asked
+        self.follow_ups = {}       # item id -> follow-ups asked on it
+        self.pending = None        # the item suggested last
+        self.current = None        # the item behind the question actually asked
+
+    # ---- coverage --------------------------------------------------------
+    def asked_in(self, area):
+        return sum(1 for t in self.turns if t["item"]["area"] == area)
+
+    def best_level(self, area):
+        return max([t["credited"] for t in self.turns if t["item"]["area"] == area] or [0])
+
+    def enough_evidence(self):
+        if len(self.turns) < heuristics.value("ai_only_min_turns"):
+            return False
+        for area in AREAS:
+            judged = [t for t in self.turns if t["item"]["area"] == area]
+            if not judged:
+                return False
+            if self.best_level(area) == 0 and len(judged) < 2:
+                return False
+        return True
+
+    # ---- suggest ---------------------------------------------------------
+    def suggest(self):
+        n = len(self.turns)
+        if n >= QUESTION_LIMIT:
+            return None, "The limit of %d questions is reached." % QUESTION_LIMIT
+        if self.mode == "ai_only" and self.enough_evidence():
+            return None, ("Every area has a judged answer: the evidence is enough to write the report "
+                          "after %d question(s)." % n)
+        follow = self._follow_up()
+        if follow is not None:
+            self.pending = follow
+            return follow, follow["reason"]
+        item = self._next_item()
+        if item is None:
+            return None, "No prepared question is left for this candidate."
+        self.pending = item
+        return item, item["reason"]
+
+    def _follow_up(self):
+        if not self.turns:
+            return None
+        last = self.turns[-1]
+        item = last["item"]
+        root = item.get("root", item["id"])
+        if last["verdict"] not in ("vague", "partial", "wrong", "no_answer", "off_topic") or not last.get("follow_up"):
+            return None
+        if self.follow_ups.get(root, 0) >= heuristics.value("deeper_follow_ups"):
+            return None
+        if len(self.turns) >= QUESTION_LIMIT - 1 and any(self.asked_in(a) == 0 for a in AREAS):
+            return None  # the last question is kept for an area that has none yet
+        return {"id": "f%d" % (len(self.turns) + 1), "root": root, "area": item["area"], "level": item["level"],
+                "project": item["project"], "repo": item.get("repo"), "kind": "follow_up",
+                "question": last["follow_up"], "chunks": item.get("chunks", []), "expect": item.get("expect"),
+                "req": item.get("req"), "claim": item.get("claim"), "evidence": item.get("evidence", []),
+                "reason": "Follow-up: the answer in turn %d was %s, so the same point is asked more precisely."
+                          % (last["turn"], last["verdict"].replace("_", " "))}
+
+    def _next_item(self):
+        left = [i for i in self.items if i["id"] not in self.used]
+        if not left:
+            return None
+        if not self.turns:
+            openers = [i for i in left if i["kind"] == "opener"]
+            if openers:
+                return openers[0]
+        remaining = QUESTION_LIMIT - len(self.turns)
+        uncovered = [a for a in AREAS if self.asked_in(a) == 0]
+        best = None
+        for item in left:
+            area = item["area"]
+            need = BUDGET[area] - self.asked_in(area)
+            if remaining <= len(uncovered) and area not in uncovered:
+                continue  # the questions left go to areas without any answer yet
+            target = max(FIRST_LEVEL[area], self.best_level(area) + 1)
+            key = (
+                0 if area in uncovered else 1,
+                -need,
+                abs(item["level"] - target) + (0.5 if item["level"] < target else 0),
+                -item["priority"],
+                self._project_load(item["project"]),
+                item["id"],
+            )
+            if best is None or key < best[0]:
+                best = (key, item)
+        return best[1] if best else None
+
+    def _project_load(self, project):
+        return sum(1 for t in self.turns if t["item"]["project"] == project) // 3
+
+    # ---- asked -----------------------------------------------------------
+    def asked(self, question):
+        """The item behind the question actually asked: the suggestion, a close match, or a new one."""
+        question = one_line(question, 1000)
+        p = self.pending
+        if p is not None and _similar(p["question"], question) >= 0.6:
+            item = dict(p, question=question) if p["question"] != question else p
+        else:
+            item = self._match_backlog(question) or self._classify(question)
+        if isinstance(item["id"], int):
+            self.used.add(item["id"])
+        if item.get("kind") == "follow_up":
+            self.follow_ups[item["root"]] = self.follow_ups.get(item["root"], 0) + 1
+        self.current = item
+        self.pending = None
+        return item
+
+    def _match_backlog(self, question):
+        best, score = None, 0.0
+        for item in self.items:
+            s = _similar(item["question"], question)
+            if s > score:
+                best, score = item, s
+        return dict(best, question=question) if best is not None and score >= 0.6 else None
+
+    def _classify(self, question):
+        area = "understanding"
+        for name, pattern in _AREA_WORDS:
+            if pattern.search(question):
+                area = name
+                break
+        level = 1
+        for lvl, pattern in _LEVEL_WORDS:
+            if pattern.search(question):
+                level = lvl
+                break
+        lowered = question.lower()
+        project = None
+        for j in self.judgements:
+            if j["name"].lower() in lowered or (j["repo"] and j["repo"].lower() in lowered):
+                project = j
+                break
+        if project is None:
+            recent = [t["item"]["project"] for t in self.turns]
+            names = [j["name"] for j in self.judgements]
+            name = recent[-1] if recent else (names[0] if names else None)
+            project = next((j for j in self.judgements if j["name"] == name), None)
+        ev = []
+        if project is not None and project["repo"]:
+            ev = [project["history"]["evidence"]["last"]]
+        req, cap = None, None
+        if area == "job_fit":
+            req = match_requirement(question, self.reqs)
+            if req is not None:
+                cap = best_for_requirement(self.judgements, req)[1] + 1
+        return {"id": "h%d" % (len(self.turns) + 1), "area": area, "level": level,
+                "project": project["name"] if project else "the projects", "repo": project["repo"] if project else None,
+                "kind": "interviewer", "question": question, "chunks": [], "expect": None, "req": req, "req_cap": cap,
+                "claim": None,
+                "priority": 0, "evidence": [e for e in ev if e],
+                "reason": "The interviewer's own question, classified as %s at level %d." % (area, level)}
+
+
+def _similar(a, b):
+    ta, tb = set(tokens(a)), set(tokens(b))
+    if not ta or not tb:
+        return 1.0 if a.strip() == b.strip() else 0.0
+    return len(ta & tb) / float(len(ta | tb))
