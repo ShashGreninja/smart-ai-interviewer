@@ -1,13 +1,16 @@
 """Service 8b: live notes for the interviewer. No model: a view of what is known so far.
 
-verified      resume claims the repository shows, and answers that match the code
-contradicted  claims the repository contradicts, answers that conflict with the code or
-              with an earlier answer
-unclear       points the history raised, projects without a repository, claims still
-              unchecked, and answers too vague to credit
+verified      resume claims the repository shows AND the candidate has been asked about,
+              and answers that match the code
+contradicted  claims the repository contradicts AND the candidate has been asked about,
+              answers that conflict with the code or with an earlier answer
+unclear       claims the repository settled but the interview has not reached yet, points
+              the history raised, projects without a repository, claims still unchecked,
+              and answers too vague to credit
 
-A note about a project that has been discussed also cites the answers of those turns, so
-the notes point at both the code and the conversation.
+Notes are what the interview has established, so a verified or contradicted note always
+cites the candidate's answer next to the code. Until the claim comes up, the repository's
+finding is shown under unclear, worded so the interviewer sees what to ask.
 """
 
 from ..evidence import clean
@@ -30,12 +33,17 @@ def build(judgements, turns):
     for j in judgements:
         for pos, c in enumerate(j["claims"]):
             text = "%s: \"%s\" (%s)" % (j["name"], c["claim"], c["why"])
-            ev = clean(c["evidence"] + _turn_ev(turns, j["name"], pos))
-            if c["status"] == "verified":
+            answers = _turn_ev(turns, j["name"], pos)
+            ev = clean(c["evidence"] + answers)
+            if c["status"] in ("verified", "contradicted") and not answers:
+                found = "shows" if c["status"] == "verified" else "contradicts"
+                unclear.append({"text": "%s: the repository %s \"%s\" (%s) Not discussed in the interview yet."
+                                        % (j["name"], found, c["claim"], c["why"]), "evidence": ev})
+            elif c["status"] == "verified":
                 verified.append({"text": text, "evidence": ev})
             elif c["status"] == "contradicted":
                 contradicted.append({"text": text, "evidence": ev})
-            elif not any(t["item"].get("claim") == pos and t["item"]["project"] == j["name"] for t in turns):
+            elif not answers:
                 unclear.append({"text": "%s: \"%s\" is not checked yet." % (j["name"], c["claim"]), "evidence": ev})
         for f in j["flags"]:
             if f["kind"] == "injection":
