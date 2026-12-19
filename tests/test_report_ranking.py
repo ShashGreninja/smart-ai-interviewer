@@ -83,6 +83,15 @@ class RankingRules(unittest.TestCase):
                    {"candidate": "b", "report": rep("Inconclusive", [0, 0], [None] * 3, 0.5)}]
         self.assertEqual(self.order(reports), ["b", "a"])
 
+    def test_inconclusive_reason_says_where_confirmed_ownership_would_place_it(self):
+        reports = [{"candidate": "a", "report": rep("Author", [2, 2], [2, 2, 2])},
+                   {"candidate": "b", "report": rep("Inconclusive", [2, 2], [2, 2, 2], code_fit=0.5)},
+                   {"candidate": "c", "report": rep("Inconclusive", [0, 0], [0, 0, 0])}]
+        out = dict((e["candidate"], e["reason"]) for e in ranking.rank(self.JD, reports)["ranking"])
+        self.assertEqual(self.order(reports), ["a", "b", "c"])
+        self.assertIn("move it to #1, above a", out["b"])
+        self.assertIn("would not change its place", out["c"])
+
     def test_reasons_are_one_line(self):
         out = ranking.rank(self.JD, [{"candidate": "a", "report": rep("Inconclusive", [1, 0], [1, None, 2])}])
         self.assertNotIn("\n", out["ranking"][0]["reason"])

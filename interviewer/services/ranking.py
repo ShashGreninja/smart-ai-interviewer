@@ -56,8 +56,16 @@ def rank(jd_text, reports):
         rows.append((verdict == "Not Author", -round(s + lift, 4), -(f.get("code_fit") or 0.0), entry["candidate"],
                      f, s, fit, sk))
     rows.sort(key=lambda r: r[:4])
+    bonus = heuristics.value("author_bonus")
+
+    def place_if_confirmed(row):
+        """1-based position this Inconclusive candidate would take with ownership confirmed."""
+        key = (False, -round(row[5] + bonus, 4), row[2], row[3])
+        return 1 + sum(1 for r in rows if r is not row and r[:4] < key)
+
     out = []
-    for pos, (_na, _k, _cf, cand, f, s, fit, sk) in enumerate(rows, 1):
+    for pos, row in enumerate(rows, 1):
+        _na, _k, _cf, cand, f, s, fit, sk = row
         levels = ", ".join("%s %s" % (a.replace("_", " "), f["skills"].get(a) or "-") for a in SKILLS)
         musts = [j for j in f["job_fit"] if (j.get("priority") or priorities.get(j["requirement"], "must")) == "must"]
         met = sum(1 for j in musts if (j["level"] or 0) >= 2)
@@ -69,7 +77,13 @@ def rank(jd_text, reports):
             reason = "#%d Not Author: the interview and repository contradict the claimed ownership, so placed last; %s." % (pos, base)
         else:
             undecided = ", ".join(f.get("undecided_projects") or []) or "the projects"
-            reason = ("#%d Inconclusive, not treated as Not Author: placed on job fit and skills, but ownership of %s is "
-                      "unconfirmed, which matters if this candidate is shortlisted; %s." % (pos, undecided, base))
+            better = place_if_confirmed(row)
+            if better < pos:
+                where = ("confirmed ownership would move it to #%d, above %s, so a follow-up on ownership decides "
+                         "these places" % (better, ", ".join(r[3] for r in rows[better - 1:pos - 1])))
+            else:
+                where = "confirmed ownership would not change its place, so the uncertainty does not matter here"
+            reason = ("#%d Inconclusive, not treated as Not Author: placed on job fit and skills; ownership of %s is "
+                      "unconfirmed, and %s; %s." % (pos, undecided, where, base))
         out.append({"candidate": cand, "reason": " ".join(reason.split())})
     return {"ranking": out}
