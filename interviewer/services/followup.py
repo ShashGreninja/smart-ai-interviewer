@@ -76,6 +76,25 @@ def context_chunks(item, answer, code_index):
     return chunks[:4]
 
 
+def history_chunk(j, limit=12):
+    """The repository's history as one excerpt, for ownership questions: who committed what, when.
+    An answer about the history is judged against the history, not against code."""
+    commits = [c for c in j.get("commits") or [] if not c["merge"]]
+    if not commits:
+        return None
+    authors = {}
+    for c in commits:
+        authors.setdefault("%s <%s>" % (c["author_name"], c["author_email"]), []).append(c)
+    lines = ["%d commits on main from %s to %s." % (len(commits), commits[0]["date"], commits[-1]["date"])]
+    lines += ["author %s: %d commit(s)" % (a, len(cs)) for a, cs in sorted(authors.items(), key=lambda x: -len(x[1]))]
+    shown = commits if len(commits) <= limit else commits[:limit // 2] + commits[-(limit - limit // 2):]
+    for c in shown:
+        lines.append("%s %s %s: %s (%s)" % (c["sha"][:7], c["date"], c["author_name"], c["subject"][:100],
+                                            ", ".join(c["files"][:4])))
+    return {"id": "%s#history" % j["repo"], "path": "git log main", "start": 1, "end": len(lines),
+            "text": "\n".join(lines), "doc": False}
+
+
 def request(item, answer, turn, chunks, earlier):
     earlier_text = "\n".join("[turn %d] Q: %s\nA: %s" % (t["turn"], t["question"][:200], normalize(t["answer"])[:300])
                              for t in earlier[-3:]) or "none"

@@ -134,11 +134,15 @@ class Copilot(object):
         self.store.add_answer(turn, candidate_answer)
         code_index = self.code_indexes.get(item.get("repo"))
         chunks = followup.context_chunks(item, candidate_answer, code_index)
+        project = next((j for j in self.judgements if j["name"] == item["project"]), None)
+        if item["area"] == "ownership" and project is not None and project["repo"]:
+            hist = followup.history_chunk(project)  # ownership answers are judged against the history too
+            if hist is not None:
+                chunks = [hist] + chunks[:3]
         earlier = [t for t in iv.turns if t["item"]["project"] == item["project"]]
         text = ""
         if candidate_answer.strip():
             text = llm.default_backend().generate([followup.request(item, candidate_answer, turn, chunks, earlier)])[0]
-        project = next((j for j in self.judgements if j["name"] == item["project"]), None)
         absent = judgement.absent_tech(candidate_answer, project, self.store)
         result = followup.judge(item, candidate_answer, turn, chunks, earlier, text, absent)
         result["follow_up"] = result["follow_up"] or followup.default_follow_up(item, result)
