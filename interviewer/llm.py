@@ -139,22 +139,32 @@ class Timed(object):
 
 
 def log_resources(label):
-    """Peak RAM of this process and peak VRAM, to stderr (inputs for the latency report)."""
+    """RAM and VRAM use, to stderr (inputs for the latency report).
+
+    vLLM runs the model in a separate engine process, so RAM counts this process and its
+    children, and VRAM is read from the driver (nvidia-smi) rather than from torch.
+    """
+    print("[resources] %s: %s" % (label, json.dumps(resources())), file=sys.stderr)
+
+
+def resources():
+    out = {}
     try:
         import resource
-        peak_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        ram = "peak RAM %.0f MB" % (peak_kb / 1024.0)
-    except ImportError:
-        ram = "peak RAM n/a"
-    vram = "peak VRAM n/a"
-    try:
-        import torch
-        if torch.cuda.is_available():
-            vram = "peak VRAM %.0f MB (torch), reserved %.0f MB" % (
-                torch.cuda.max_memory_allocated() / 1048576.0, torch.cuda.memory_reserved() / 1048576.0)
+        out["peak_rss_self_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0)
+        out["peak_rss_children_mb"] = round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024.0)
     except ImportError:
         pass
-    print("[resources] %s: %s; %s" % (label, ram, vram), file=sys.stderr)
+    try:
+        import subprocess
+        smi = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+        first = smi.stdout.decode().strip().split("\n")[0]
+        used, total = [int(x) for x in first.split(",")]
+        out["vram_used_mb"], out["vram_total_mb"] = used, total
+    except Exception:
+        pass
+    return out
 
 
 _DEFAULT = None
