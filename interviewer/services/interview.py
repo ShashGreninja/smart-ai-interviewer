@@ -5,9 +5,12 @@ Everything here is rule-based and fast; no model call. The selection is determin
 1. After a vague, partial, wrong or empty answer, the next question digs into the same
    point once (the judge's follow-up), so a terse author gets a second chance and a
    non-author gets a sharper question.
-2. Otherwise the area with the most unused budget goes next (plan: ownership 3,
-   understanding 2, design reasoning 3, job fit 2), and within it the item closest to one
-   level above what the candidate has already shown, by priority, then by id.
+2. Otherwise an area with no question yet goes first; in AI-only mode next an area whose
+   only answer earned nothing (it needs a second try before the interview can end); then
+   the area with the most unused budget (plan: ownership 3, understanding 2, design
+   reasoning 3, job fit 2). Within it, the item closest to one level above what the
+   candidate has already shown, by priority, then by id. A question close to one already
+   asked is never asked again.
 3. When the interviewer asks their own question, it is matched to a backlog item or
    classified by keywords, and it counts towards coverage like a suggested question.
 4. In AI-only mode the interview ends when every area has a judged answer and enough
@@ -107,8 +110,15 @@ class Interview(object):
                 "reason": "Follow-up: the answer in turn %d was %s, so the same point is asked more precisely."
                           % (last["turn"], last["verdict"].replace("_", " "))}
 
+    def blocking(self):
+        """Areas asked once with nothing credited: AI-only mode needs a second try before it can stop."""
+        return [a for a in AREAS if self.asked_in(a) == 1 and self.best_level(a) == 0]
+
     def _next_item(self):
-        left = [i for i in self.items if i["id"] not in self.used]
+        asked = [t["question"] for t in self.turns]
+        # never the same question twice, even when two prepared questions word it differently
+        left = [i for i in self.items if i["id"] not in self.used
+                and not any(_similar(i["question"], q) >= 0.6 for q in asked)]
         if not left:
             return None
         if not self.turns:
@@ -117,6 +127,7 @@ class Interview(object):
                 return openers[0]
         remaining = QUESTION_LIMIT - len(self.turns)
         uncovered = [a for a in AREAS if self.asked_in(a) == 0]
+        blocking = self.blocking() if self.mode == "ai_only" else []
         best = None
         for item in left:
             area = item["area"]
@@ -125,7 +136,7 @@ class Interview(object):
                 continue  # the questions left go to areas without any answer yet
             target = max(FIRST_LEVEL[area], self.best_level(area) + 1)
             key = (
-                0 if area in uncovered else 1,
+                0 if area in uncovered else (1 if area in blocking else 2),
                 -need,
                 abs(item["level"] - target) + (0.5 if item["level"] < target else 0),
                 -item["priority"],

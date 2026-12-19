@@ -1,0 +1,60 @@
+"""Question selection rules (no model, no repository)."""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from interviewer.services.interview import Interview  # noqa: E402
+
+
+def item(i, area, level, question, kind="template", priority=50):
+    return {"id": i, "area": area, "level": level, "project": "P", "repo": "p", "kind": kind, "question": question,
+            "priority": priority, "chunks": [], "evidence": [], "reason": "r"}
+
+
+def answer(iv, verdict, credited):
+    it = iv.current
+    iv.turns.append({"turn": len(iv.turns) + 1, "item": it, "question": it["question"], "verdict": verdict,
+                     "credited": credited, "injection": False, "follow_up": None, "contradicts": None})
+
+
+class Selection(unittest.TestCase):
+    def ask(self, iv):
+        q, _reason = iv.suggest()
+        self.assertIsNotNone(q)
+        iv.asked(q["question"])
+        return q
+
+    def test_near_duplicate_is_not_asked(self):
+        items = [item(1, "understanding", 1, "What does P do?", kind="opener"),
+                 item(2, "design_reasoning", 3, "Why did you store prices as whole paise instead of floats?", priority=90),
+                 item(3, "design_reasoning", 3, "Can you explain why you stored prices as whole paise instead of floats?",
+                      priority=89),
+                 item(4, "design_reasoning", 3, "Why is the cart a dict keyed by SKU?", priority=10)]
+        iv = Interview(items, [], [], "copilot")
+        self.ask(iv); answer(iv, "correct", 1)
+        self.assertEqual(self.ask(iv)["id"], 2); answer(iv, "correct", 3)
+        self.assertEqual(self.ask(iv)["id"], 4)
+
+    def test_ai_only_retries_an_area_that_earned_nothing(self):
+        items = [item(1, "understanding", 1, "What does P do?", kind="opener"),
+                 item(2, "job_fit", 3, "How does P show SQL skills for this role?"),
+                 item(3, "ownership", 2, "Which commit of P fixed the batch bug?"),
+                 item(4, "design_reasoning", 3, "Why batches of 500 rows?"),
+                 item(5, "job_fit", 4, "What would you add to P to schedule it nightly in production?"),
+                 item(6, "ownership", 2, "Who else committed to P, and what did they write?", priority=99),
+                 item(7, "understanding", 2, "How does the loader report a bad row?", priority=99)]
+        iv = Interview(items, [], [], "ai_only")
+        areas = []
+        for verdict, credited in (("correct", 1), ("wrong", 0), ("correct", 2), ("correct", 3)):
+            areas.append(self.ask(iv)["area"]); answer(iv, verdict, credited)
+        self.assertEqual(len(set(areas)), 4)  # every area asked once
+        failed = areas[1]
+        self.assertEqual(iv.blocking(), [failed])
+        self.assertEqual(self.ask(iv)["area"], failed)  # not the high-priority item of another area
+
+
+if __name__ == "__main__":
+    unittest.main()
