@@ -94,7 +94,7 @@ class Interview(object):
             return None
         if last["injection"]:
             return None  # an answer aimed at the evaluator gets no second chance on the same point
-        if _similar(last["follow_up"], last["question"]) >= 0.5:
+        if _similar(last["follow_up"], last["question"]) >= 0.4:
             return None  # the same question in other words would not tell anything new
         if self.follow_ups.get(root, 0) >= heuristics.value("deeper_follow_ups"):
             return None
