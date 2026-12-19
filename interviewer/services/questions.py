@@ -27,6 +27,14 @@ def one_line(text, limit=300):
     return text[:limit].rstrip()
 
 
+_THIRD_PERSON = re.compile(r"\bthe (?:developer|author|programmer|candidate)(?:'s|s')?(?= |\b)", re.IGNORECASE)
+
+
+def _to_you(question):
+    """The candidate is asked directly: "why did the developer choose" -> "why did you choose"."""
+    return _THIRD_PERSON.sub(lambda m: "your" if m.group(0).lower().endswith(("'s", "s'")) else "you", question)
+
+
 def _short(text, limit=110):
     text = one_line(text)
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "..."
@@ -284,7 +292,7 @@ def parse(text, j, allowed, code_index, store, priority=70):
             continue
         chunk = code_index.by_id(chunk_id)
         ev = store.code(j["repo"], chunk["path"], chunk["start"], chunk["end"])
-        question = one_line(q["question"], 260)
+        question = _to_you(one_line(q["question"], 260))
         if ev is None or "\n" in question or not question.endswith("?"):
             continue
         expect = one_line(q["expect"], 300) if isinstance(q.get("expect"), str) else None
