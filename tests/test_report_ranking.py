@@ -48,6 +48,16 @@ class ReportRules(unittest.TestCase):
         v = report.project_verdict(judgement(flags=["bulk_commit"], contradicted=True), turns)
         self.assertEqual(v[0], "Inconclusive")
 
+    def test_with_history_questions_author_needs_one_answered(self):
+        j = dict(judgement(), history_questions=2)
+        final_code_only = [turn(1, "correct", 2), turn(2, "correct", 3)]
+        v = report.project_verdict(j, final_code_only)
+        self.assertEqual(v[0], "Inconclusive")  # never Not Author for this
+        self.assertIn("history", v[3])
+        hist = turn(3, "correct", 2, area="ownership")
+        hist["item"]["kind"] = "history:removed"
+        self.assertEqual(report.project_verdict(j, final_code_only + [hist])[0], "Author")
+
     def test_one_correct_answer_blocks_not_author(self):
         turns = [turn(1, "vague"), turn(2, "vague"), turn(3, "correct", 2)]
         v = report.project_verdict(judgement(flags=["other_authors"]), turns)

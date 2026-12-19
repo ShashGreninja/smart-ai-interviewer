@@ -5,7 +5,10 @@ a false accusation of a genuine author costs more than a missed cheater.
 
   Author        the candidate explained the project's own code correctly, at level 2 or
                 more, in enough turns (author_min_good_turns), with no answer that
-                conflicts with the code or with another answer
+                conflicts with the code or with another answer, and, when the history
+                has a moment to ask about, answered at least one such question
+                correctly (author_min_history_answers): the final code alone cannot
+                answer it, so reading or prompting an AI on the code is not enough
   Not Author    the repository raised ownership doubts (flags or contradicted claims)
                 AND the candidate failed to explain the code in enough turns
                 (not_author_min_bad_turns) AND at least one answer stated something the
@@ -30,6 +33,12 @@ OWNERSHIP_FLAGS = ("bulk_commit", "short_history", "other_authors", "claim_by_ot
 def _good(t):
     return (t["verdict"] == "correct" and t["credited"] >= 2 and t["matches_code"] != "no"
             and t.get("grounded") is not False)
+
+
+def _history_turn(t):
+    """A question about the history (or its follow-up): the final code alone cannot answer it."""
+    item = t["item"]
+    return item.get("kind", "").startswith("history:") or bool(item.get("diff"))
 
 
 def _bad(t):
@@ -66,9 +75,16 @@ def project_verdict(j, turns):
     used.append(heuristics.entry("not_author_min_conflicts", len(shown_wrong),
                                  "answers the repository shows wrong" if len(shown_wrong) >= need_conflict
                                  else "no answer the repository shows wrong", j["name"]))
-    if len(good) >= need_good and not conflict:
+    history_good = [t for t in good if _history_turn(t)]
+    if j.get("history_questions"):
+        used.append(heuristics.entry("author_min_history_answers", len(history_good),
+                                     "a history question answered correctly" if history_good
+                                     else "no history question answered correctly", j["name"]))
+    history_ok = not j.get("history_questions") or len(history_good) >= heuristics.value("author_min_history_answers")
+    if len(good) >= need_good and not conflict and history_ok:
         ev = [e for t in good for e in t["evidence"][:2]] + [j["history"]["evidence"]["last"]]
-        return "Author", clean(ev), used, "%d answer(s) explained its code correctly at level 2 or more" % len(good)
+        return "Author", clean(ev), used, "%d answer(s) explained its code correctly at level 2 or more%s" % (
+            len(good), ", including what changed in its history" if history_good else "")
     if (doubts or contradicted) and len(bad) >= need_bad and len(shown_wrong) >= need_conflict and not good:
         ev = [e for t in bad for e in t["evidence"][:2]] + doubts_ev + [e for c in contradicted for e in c["evidence"][:1]]
         why = "the repository raised doubts (%s) and %d answer(s) could not explain the code" % (
@@ -80,6 +96,9 @@ def project_verdict(j, turns):
         why = "not discussed in the interview"
     elif conflict:
         why = "answers conflict with the code or with each other, but not enough for a verdict"
+    elif len(good) >= need_good and not history_ok:
+        why = ("%d answer(s) explained the final code correctly, but none explained what changed in its history, "
+               "which someone who only read the final code could not" % len(good))
     else:
         why = "%d good and %d weak answer(s): not enough either way" % (len(good), len(bad))
     return "Inconclusive", clean(ev), used, why

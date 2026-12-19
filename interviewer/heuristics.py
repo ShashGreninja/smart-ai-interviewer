@@ -56,6 +56,14 @@ THRESHOLDS = {
                   "gives every area a judged answer; the interview ends early only after this and only when "
                   "every area has an answer judged at level 1 or higher, or two answers that did not reach it.",
     },
+    "author_min_history_answers": {
+        "value": 1,
+        "measures": "Correct answers to questions about the project's history (code that was removed or a one-line "
+                    "fix) needed for Author, when the history has such a moment",
+        "source": "Calibrated on sample personas: a persona that saw only the final code was credited as Author on 6 of "
+                  "22 projects because every question it got could be answered from the final code. Missing this "
+                  "answer leaves a project Inconclusive, never Not Author.",
+    },
     "history_fix_max_lines": {
         "value": 40,
         "measures": "Lines added plus deleted in a commit for its one-line changes to count as a fix worth asking about",

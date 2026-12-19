@@ -14,7 +14,10 @@ Everything here is rule-based and fast; no model call. The selection is determin
 3. When the interviewer asks their own question, it is matched to a backlog item or
    classified by keywords, and it counts towards coverage like a suggested question.
 4. In AI-only mode the interview ends when every area has a judged answer and enough
-   evidence (see heuristics: ai_only_min_turns), or after 10 questions.
+   evidence (see heuristics: ai_only_min_turns), and a prepared history question (if any)
+   has been asked, or after 10 questions.
+5. The first ownership question is a history question when there is one: it asks about
+   code that was removed or fixed, which the final code alone cannot answer.
 """
 
 import re
@@ -67,6 +70,8 @@ class Interview(object):
                 return False
             if self.best_level(area) == 0 and len(judged) < 2:
                 return False
+        if self.history_pending():
+            return False  # an author is credited only after a question the final code cannot answer
         return True
 
     # ---- suggest ---------------------------------------------------------
@@ -141,6 +146,8 @@ class Interview(object):
             key = (
                 0 if area in uncovered else (1 if area in blocking else 2),
                 -need,
+                # ownership asks about the history first: the final code alone cannot answer it
+                0 if self._history_first(item) else 1,
                 abs(item["level"] - target) + (0.5 if item["level"] < target else 0),
                 -item["priority"],
                 self._project_load(item["project"]),
@@ -149,6 +156,18 @@ class Interview(object):
             if best is None or key < best[0]:
                 best = (key, item)
         return best[1] if best else None
+
+    def _history_first(self, item):
+        return item["kind"].startswith("history:") and self.history_pending()
+
+    def _history_ids(self):
+        return set(i["id"] for i in self.items if i["kind"].startswith("history:"))
+
+    def history_pending(self):
+        """A prepared history question exists and none has been asked yet."""
+        return bool(self._history_ids()) and not any(
+            t["item"].get("kind", "").startswith("history:") or t["item"].get("root") in self._history_ids()
+            for t in self.turns)
 
     def _project_load(self, project):
         return sum(1 for t in self.turns if t["item"]["project"] == project) // 3

@@ -248,6 +248,7 @@ def build_backlog(judgements, reqs, store, code_indexes, model_items):
     from . import history
     for n, j in enumerate(top):
         moments = history.question_items(j, store, priority=58 - 5 * n)
+        j["history_questions"] = len(moments)  # the report asks for one of these answered before Author
         for item in moments:
             b.add(**item)
         if not moments:  # no telling moment in the history: ask about one real commit instead
