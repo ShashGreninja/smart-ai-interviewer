@@ -14,6 +14,8 @@ a false accusation of a genuine author costs more than a missed cheater.
                 (not_author_min_bad_turns) AND at least one answer stated something the
                 code or history contradicts (not_author_min_conflicts; vague or empty
                 answers alone are never enough) AND explained none of it correctly
+                Answers the judge was unsure about (judge_min_confidence) count towards
+                neither verdict, except that an unsure correct answer still blocks Not Author.
   Inconclusive  everything else, including every project without a repository
 
 Skill levels are the highest level credited in that area, with the answers and code
@@ -24,15 +26,18 @@ code, limited by how well the candidate explained that project (job_fit_indirect
 
 from .. import heuristics
 from ..evidence import clean
+from .followup import confident
 from .questions import best_for_requirement
 
 SKILLS = ("ownership", "understanding", "design_reasoning")
 OWNERSHIP_FLAGS = ("bulk_commit", "short_history", "other_authors", "claim_by_others", "dates")
 
 
-def _good(t):
+def _good(t, sure=True):
+    """A correct explanation of the code at level 2+. sure=False also takes answers the judge was unsure
+    about: those never make Author, but they still stand in the way of Not Author."""
     return (t["verdict"] == "correct" and t["credited"] >= 2 and t["matches_code"] != "no"
-            and t.get("grounded") is not False)
+            and t.get("grounded") is not False and (confident(t) or not sure))
 
 
 def _history_turn(t):
@@ -46,6 +51,8 @@ def _bad(t):
         return False  # not knowing a job skill says nothing about who wrote the project
     if t["source"] != "model" and t["verdict"] != "no_answer":
         return False  # the rule-based fallback only means "could not judge"; it never counts against the candidate
+    if not confident(t):
+        return False  # the judge said it was close to guessing: not evidence against the candidate
     return (t["contradicts"] is not None or (t["verdict"] == "wrong" and t["matches_code"] == "no")
             or t["verdict"] in ("vague", "no_answer", "off_topic"))
 
@@ -91,7 +98,8 @@ def project_verdict(j, turns):
         ev = [e for t in good for e in t["evidence"][:2]] + [j["history"]["evidence"]["last"]]
         return "Author", clean(ev), used, "%d answer(s) explained its code correctly at level 2 or more%s" % (
             len(good), ", including what changed in its history" if history_good else "")
-    if (doubts or contradicted) and len(bad) >= need_bad and len(shown_wrong) >= need_conflict and not good:
+    any_good = [t for t in on if _good(t, sure=False)]
+    if (doubts or contradicted) and len(bad) >= need_bad and len(shown_wrong) >= need_conflict and not any_good:
         ev = [e for t in bad for e in t["evidence"][:2]] + doubts_ev + [e for c in contradicted for e in c["evidence"][:1]]
         why = "the repository raised doubts (%s) and %d answer(s) could not explain the code" % (
             ", ".join(sorted(set([f["kind"].replace("_", " ") for f in doubts] + (["contradicted claims"] if contradicted else [])))),
@@ -188,6 +196,11 @@ def build(judgements, turns, reqs, store):
     if turns:
         used.append(heuristics.entry("specific_terms_min", downgraded,
                                      "answers that named nothing specific to the code were not credited",
+                                     "number of such answers"))
+    unsure = sum(1 for t in turns if not confident(t))
+    if unsure:
+        used.append(heuristics.entry("judge_min_confidence", unsure,
+                                     "answers the judge was unsure about did not count towards an authorship verdict",
                                      "number of such answers"))
     injected = [t["turn"] for t in turns if t["injection"]]
 

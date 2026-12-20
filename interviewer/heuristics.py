@@ -139,6 +139,15 @@ THRESHOLDS = {
         "source": "Design choice: confirmed ownership should move a candidate above an unconfirmed one with about "
                   "the same fit, but not above a clearly better fit (scores run from 0 to 1).",
     },
+    "judge_min_confidence": {
+        "value": 3,
+        "measures": "Confidence (1-5) the judge model states for its verdict, below which an answer counts neither "
+                    "towards Author nor towards Not Author",
+        "source": "Research-based (selective automation: a grader's own stated confidence separated reliable from "
+                  "unreliable grades better than sampling several grades, at no extra cost; 'When Can We Trust LLM "
+                  "Graders?', arXiv 2603.29559). 3 is the middle of the scale; below it the judge says it is closer "
+                  "to guessing. Such answers still show in the notes, marked for a human look.",
+    },
     "fallback_code_names": {
         "value": 3,
         "measures": "Names from the cited code (functions, files, variables) an answer must use to count as level 1 "
