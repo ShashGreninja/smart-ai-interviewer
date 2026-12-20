@@ -98,17 +98,27 @@ def _final_line(store, repo, path, text):
 
 
 def _visible_in_final(store, repo, path, old, new):
-    """True when everything the change removed still appears in the file on main.
+    """True when everything the change removed still appears in the file on main, next to what
+    stood beside it in the old line.
 
     A comment such as "with RAFT_SPEED 240 that only works below..." gives the old value away,
-    so someone who only has the final code could answer the question.
+    so someone who only has the final code could answer the question. A removed token counts as
+    visible only within 3 tokens after the word that came before it in the old line, the name it
+    belonged to ("RAFT_SPEED 240", "LIMIT was 10"), not anywhere in the file: a common token such
+    as 1 or i appears somewhere in almost every file without telling anything about the old line.
     """
     a, b = _TOKEN.findall(old), _TOKEN.findall(new)
-    gone = [t for t in a if t not in b]
+    gone = [n for n, t in enumerate(a) if t not in b]
     if not gone:
         return True
-    final = set(_TOKEN.findall("\n".join(store.file_lines(repo, path) or [])))
-    return all(t in final for t in gone)
+    tokens = _TOKEN.findall("\n".join(store.file_lines(repo, path) or []))
+    for n in gone:
+        where = [k for k, t in enumerate(tokens) if t == a[n]]
+        if not where:
+            return False
+        if n > 0 and not any(a[n - 1] in tokens[max(0, k - 3):k] for k in where):
+            return False
+    return True
 
 
 def _change_score(old, new):

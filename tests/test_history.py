@@ -88,5 +88,30 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(history.question_items(j, store, priority=58), [])
 
 
+class Store:
+    def __init__(self, text):
+        self.text = text
+
+    def file_lines(self, repo, path):
+        return self.text.split("\n")
+
+
+class VisibleInFinal(unittest.TestCase):
+    def test_old_value_in_a_comment_gives_the_change_away(self):
+        final = "// with RAFT_SPEED 240 the raft only works below level 3\nexport const RAFT_SPEED = 280;"
+        self.assertTrue(history._visible_in_final(Store(final), "r", "config.js",
+                                          "export const RAFT_SPEED = 240;", "export const RAFT_SPEED = 280;"))
+
+    def test_a_common_token_elsewhere_in_the_file_does_not(self):
+        final = ("Wal::Wal() : fp_(NULL), sync_every_(kDefaultSyncEvery), unsynced_(0) {}\n"
+                 "int Wal::flush() { unsynced_ = 0; return 1; }")
+        self.assertFalse(history._visible_in_final(Store(final), "r", "wal.cpp",
+                                           "Wal::Wal() : fp_(NULL), sync_every_(1), unsynced_(0) {}",
+                                           "Wal::Wal() : fp_(NULL), sync_every_(kDefaultSyncEvery), unsynced_(0) {}"))
+
+    def test_a_change_that_only_adds_is_visible(self):
+        self.assertTrue(history._visible_in_final(Store("x = limit + 1"), "r", "a.py", "x = limit", "x = limit + 1"))
+
+
 if __name__ == "__main__":
     unittest.main()
