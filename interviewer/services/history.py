@@ -97,6 +97,20 @@ def _final_line(store, repo, path, text):
     return None
 
 
+def _visible_in_final(store, repo, path, old, new):
+    """True when everything the change removed still appears in the file on main.
+
+    A comment such as "with RAFT_SPEED 240 that only works below..." gives the old value away,
+    so someone who only has the final code could answer the question.
+    """
+    a, b = _TOKEN.findall(old), _TOKEN.findall(new)
+    gone = [t for t in a if t not in b]
+    if not gone:
+        return True
+    final = set(_TOKEN.findall("\n".join(store.file_lines(repo, path) or [])))
+    return all(t in final for t in gone)
+
+
 def _change_score(old, new):
     """How telling a one-line change is: numbers and operators changed count most."""
     a, b = _TOKEN.findall(old), _TOKEN.findall(new)
@@ -161,7 +175,7 @@ def moments(j, store):
                 if _TEST_PATH.search(path):
                     continue
                 score = _change_score(old, new)
-                if score:
+                if score and not _visible_in_final(store, repo, path, old, new):
                     changed.append({"kind": "changed", "sha": sha, "subject": c["subject"], "path": path,
                                     "old": old, "new": new, "score": score, "timestamp": c["timestamp"],
                                     "line": _final_line(store, repo, path, new)})

@@ -74,6 +74,15 @@ class HistoryTest(unittest.TestCase):
             self.assertIn("History fact", i["expect"])
             self.assertIsNotNone(history.diff_chunk(i))
 
+    def test_change_whose_old_value_is_still_in_the_file_is_skipped(self):
+        _write(self.repo, "app.py", "# LIMIT was 10, too few for long rows\nLIMIT = 25\n\ndef run(rows):\n"
+                                    "    return [r for r in rows if len(r) <= LIMIT]\n")
+        _git(self.repo, "commit", "-q", "-am", "Raise LIMIT", date="2025-01-07T10:00:00")
+        j, store = self.project()
+        changed = [m for m in history.moments(j, store) if m["kind"] == "changed"]
+        self.assertTrue(changed)
+        self.assertFalse(any("25" in m["new"] for m in changed))  # "10" is still readable in the comment
+
     def test_commits_by_other_accounts_are_not_asked_about(self):
         j, store = self.project(handles=["someone-else"])
         self.assertEqual(history.question_items(j, store, priority=58), [])
