@@ -103,6 +103,9 @@ def _change_score(old, new):
     diff = [t for t in b if t not in a] + [t for t in a if t not in b]
     if not diff or len(diff) > 8:
         return 0
+    if all(t in b for t in a):
+        return 0  # the new line only adds to the old one, so the old line can be read off the new
+
     score = 1
     if any(re.match(r"\d", t) for t in diff):
         score += 2
