@@ -192,15 +192,19 @@ def question_items(j, store, priority):
             diff = "%s %s\nremoved: %s (from %s)" % (sha7, m["subject"][:120], m["name"], m["path"])
             level, why = 3, "Only the author knows why a part that is no longer in the code was removed."
         else:
-            q = ("In commit %s, a line of %s changed from `%s` to `%s`. What was wrong or missing before that "
-                 "change, and why did you make it?" % (sha7, m["path"], m["old"], m["new"]))
-            expect = ("History fact: commit %s (subject: \"%s\") replaced `%s` with `%s` in %s. A good answer names "
-                      "what the old line got wrong or lacked, consistent with that commit."
-                      % (sha7, m["subject"][:120], m["old"], m["new"], m["path"]))
+            # The old line is left out of the question on purpose: shown both lines, anyone can explain
+            # the change from the question alone. Only the person who made it remembers what was there.
+            q = ("Commit %s changed one line of %s; it now reads `%s`. What did that line do before the change, "
+                 "and why did you change it?" % (sha7, m["path"], m["new"]))
+            expect = ("History fact: commit %s (subject: \"%s\") replaced `%s` with `%s` in %s. The question shows "
+                      "only the new line. A correct answer recalls what the old line did (`%s`) and why it changed. "
+                      "An answer that only explains the new line, or guesses in general terms without the old "
+                      "behaviour, does not show the history and is at most partly correct."
+                      % (sha7, m["subject"][:120], m["old"], m["new"], m["path"], m["old"]))
             diff = "%s %s\n%s\n- %s\n+ %s" % (sha7, m["subject"][:120], m["path"], m["old"], m["new"])
             if m.get("line"):
                 ev.append(store.code(j["repo"], m["path"], m["line"], m["line"]))
-            level, why = 2, "The final code shows only the fixed line; the author remembers what broke before it."
+            level, why = 2, "The final code shows only the fixed line; the author remembers what it was before."
         items.append({"area": "ownership", "level": level, "project": j["name"], "repo": j["repo"],
                       "kind": "history:" + m["kind"], "priority": priority - len(items), "question": q,
                       "reason": why, "expect": expect, "diff": diff, "evidence": ev})
