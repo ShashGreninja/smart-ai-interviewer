@@ -278,8 +278,8 @@ def request(j, code_index):
         for hit in code_index.search(c["claim"], k=1):
             if hit not in chunks and len(chunks) < 9:
                 chunks.append(hit)
-    user = prompts.QUESTIONS.format(facts=facts_text(j), points=prompts.data(points_text(j)),
-                                    chunks=prompts.data(retrieval.render(chunks, max_chars=1300)))
+    user = prompts.QUESTIONS.format(facts=facts_text(j), points=prompts.data(points_text(j), "POINTS"),
+                                    chunks=prompts.data(retrieval.render(chunks, max_chars=1300), "CODE"))
     return {"system": prompts.SYSTEM, "user": user, "max_tokens": 900}, [c["id"] for c in chunks]
 
 

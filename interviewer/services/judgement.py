@@ -490,8 +490,8 @@ def claim_requests(j, cindex):
         chunks = cindex.search(c["claim"], k=4)
         if not chunks:
             continue
-        user = prompts.CLAIM.format(claim=prompts.data(c["claim"]),
-                                    chunks=prompts.data(retrieval.render(chunks, max_chars=1600)))
+        user = prompts.CLAIM.format(claim=prompts.data(c["claim"], "RESUME_CLAIM"),
+                                    chunks=prompts.data(retrieval.render(chunks, max_chars=1600), "CODE"))
         out.append((pos, {"system": prompts.SYSTEM, "user": user, "max_tokens": 160,
                           "allowed": [ch["id"] for ch in chunks]}))
     return out

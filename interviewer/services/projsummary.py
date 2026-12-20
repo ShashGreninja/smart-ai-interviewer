@@ -110,9 +110,9 @@ def summary_request(j, cindex):
     from .. import prompts, retrieval
     chunks = cindex.overview_chunks(k=8)
     user = prompts.SUMMARY.format(
-        tree=prompts.data(retrieval.tree(j["index"]["files"])),
+        tree=prompts.data(retrieval.tree(j["index"]["files"]), "FILE_TREE"),
         facts=facts_text(j),
-        chunks=prompts.data(retrieval.render(chunks, max_chars=1800)),
+        chunks=prompts.data(retrieval.render(chunks, max_chars=1800), "CODE"),
     )
     return {"system": prompts.SYSTEM, "user": user, "max_tokens": 700}
 

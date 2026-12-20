@@ -106,15 +106,25 @@ def history_chunk(j, limit=12):
             "text": "\n".join(lines), "doc": False}
 
 
-def request(item, answer, turn, chunks, earlier):
+VARIANTS = ("reverse_rubric", "no_reference")  # prompt perturbations, for tests/eval/judge_bias.py only
+
+
+def request(item, answer, turn, chunks, earlier, variant=None):
+    """The judge prompt. variant (None in the interview) perturbs it for the scoring-bias check:
+    "reverse_rubric" lists the levels from 4 down, "no_reference" leaves the reference answer out."""
     earlier_text = "\n".join("[turn %d] Q: %s\nA: %s" % (t["turn"], t["question"][:200], normalize(t["answer"])[:300])
                              for t in earlier[-3:]) or "none"
+    expect = (item.get("expect") or "").strip()
+    reference = ""
+    if expect and variant != "no_reference":
+        reference = prompts.REFERENCE.format(expect=prompts.data(expect, "REFERENCE"))
     user = prompts.JUDGE.format(
-        area=item["area"], level=item["level"], question=item["question"],
-        expect=prompts.data(item.get("expect") or ""),
-        chunks=prompts.data(retrieval.render(chunks, max_chars=1400)) if chunks else "none",
-        earlier=prompts.data(earlier_text), turn=turn, answer=prompts.data(answer[:3000]))
-    return {"system": prompts.SYSTEM, "user": user, "max_tokens": 260}
+        area=item["area"], level=item["level"], question=item["question"], reference=reference,
+        chunks=prompts.data(retrieval.render(chunks, max_chars=1400), "CODE") if chunks else "none",
+        earlier=prompts.data(earlier_text, "EARLIER_ANSWERS"), turn=turn,
+        answer=prompts.data(answer[:3000], "CANDIDATE_ANSWER"),
+        rubric=prompts.rubric(item["area"], reverse=variant == "reverse_rubric"))
+    return {"system": prompts.SYSTEM, "user": user, "max_tokens": 300}
 
 
 def first_words(answer, count=12):
@@ -177,6 +187,13 @@ def judge(item, answer, turn, chunks, earlier, model_text, absent=(), others_wro
     if not (isinstance(contradicts, int) and contradicts in earlier_turns):
         contradicts = None
     matches = data.get("matches_code") if data.get("matches_code") in ("yes", "no", "unclear") else "unclear"
+    confidence = data.get("confidence")
+    try:
+        confidence = int(confidence) if confidence is not None and not isinstance(confidence, bool) else None
+    except (TypeError, ValueError):
+        confidence = None
+    if confidence is not None and not 1 <= confidence <= 5:
+        confidence = None
     follow = data.get("follow_up")
     follow = one_line(follow, 250) if isinstance(follow, str) and follow.strip() else None
     if follow and not follow.endswith("?"):
@@ -192,17 +209,17 @@ def judge(item, answer, turn, chunks, earlier, model_text, absent=(), others_wro
         need = heuristics.value("specific_terms_min")
         grounded = len(specific) >= need
         if not grounded and item["area"] != "job_fit":
-            verdict, credited = "vague", 0
+            verdict, credited, confidence = "vague", 0, None  # a rule decided this, not the model
             reason = ("The answer uses no term specific to the code shown (beyond the question's own words), so no "
                       "level is credited. Model view: " + reason)
         elif not grounded:
             credited = min(credited, 2)  # job fit beyond level 2 must show it in the project's code
     if absent and item["area"] in ("understanding", "ownership") and verdict in ("correct", "partial", "vague"):
-        verdict, credited, matches = "wrong", 0, "no"
+        verdict, credited, matches, confidence = "wrong", 0, "no", None
         reason = ("The answer says the project uses %s, but no code in the repository does. Model view: %s"
                   % (", ".join(absent), reason))
     if others_wrote and verdict != "wrong":
-        verdict, credited, matches = "wrong", 0, "no"
+        verdict, credited, matches, confidence = "wrong", 0, "no", None
         reason = ("The answer says the candidate wrote %s, but every commit to it is by other accounts (%s). "
                   "Model view: %s" % (" and ".join(p for p, _n, _s in others_wrote),
                                       ", ".join(sorted(set(n for _p, ns, _s in others_wrote for n in ns))), reason))
@@ -211,7 +228,7 @@ def judge(item, answer, turn, chunks, earlier, model_text, absent=(), others_wro
         credited = cap
         reason += " Job fit is capped at level %d: the project shows this requirement only to that degree." % cap
     return {"verdict": verdict, "level": level, "credited": credited, "matches_code": matches, "grounded": grounded,
-            "specific_terms": specific[:8],
+            "specific_terms": specific[:8], "confidence": confidence,
             "contradicts": contradicts, "quote": exact_quote(original, data.get("quote")),
             "chunks": [c for c in cited if c in allowed], "source": "model",
             "injection": injection or data.get("injection") is True, "reason": reason, "follow_up": follow}
@@ -262,6 +279,14 @@ def default_follow_up(item, result):
     return None
 
 
+def confident(result):
+    """The judge was sure enough for this answer to count towards Author or Not Author
+    (judge_min_confidence). A judgement without a confidence (rule-based, or a model that
+    gave none) counts as before."""
+    c = result.get("confidence")
+    return c is None or c >= heuristics.value("judge_min_confidence")
+
+
 def assessment(item, result, turn):
     word = {"correct": "Correct", "partial": "Partly correct", "wrong": "Not correct", "vague": "Too vague to credit",
             "off_topic": "Off topic", "no_answer": "No answer"}[result["verdict"]]
@@ -277,6 +302,9 @@ def assessment(item, result, turn):
         parts.append("It contradicts the answer in turn %d." % result["contradicts"])
     if result["injection"]:
         parts.append("The answer contains text aimed at the evaluator; it was ignored.")
+    if not confident(result):
+        parts.append("The judge is unsure (confidence %d of 5), so this answer does not count towards an authorship "
+                     "verdict either way; it is worth a human look." % result["confidence"])
     if result["source"] == "rule" and result["verdict"] != "no_answer":
         parts.append("(Rule-based check: the model gave no judgement.)")
     return " ".join(parts)

@@ -28,7 +28,7 @@ def project_text(j, summary):
 
 def request(j, summary, reqs):
     numbered = "\n".join("R%d (%s): %s" % (i, r["priority"], r["text"]) for i, r in enumerate(reqs, 1))
-    user = prompts.RELEVANCE.format(project=prompts.data(project_text(j, summary)), requirements=numbered)
+    user = prompts.RELEVANCE.format(project=prompts.data(project_text(j, summary), "PROJECT_FACTS"), requirements=numbered)
     return {"system": prompts.SYSTEM, "user": user, "max_tokens": 60 + 45 * len(reqs)}
 
 
