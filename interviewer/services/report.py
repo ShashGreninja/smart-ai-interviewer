@@ -81,7 +81,13 @@ def project_verdict(j, turns):
                                      "a history question answered correctly" if history_good
                                      else "no history question answered correctly", j["name"]))
     history_ok = not j.get("history_questions") or len(history_good) >= heuristics.value("author_min_history_answers")
-    if len(good) >= need_good and not conflict and history_ok:
+    owner_good = [t for t in good if t["item"]["area"] == "ownership"]
+    if doubts:
+        used.append(heuristics.entry("author_min_ownership_answers_if_doubts", len(owner_good),
+                                     "the ownership doubt was answered" if owner_good
+                                     else "the ownership doubt was not answered well", j["name"]))
+    owner_ok = not doubts or len(owner_good) >= heuristics.value("author_min_ownership_answers_if_doubts")
+    if len(good) >= need_good and not conflict and history_ok and owner_ok:
         ev = [e for t in good for e in t["evidence"][:2]] + [j["history"]["evidence"]["last"]]
         return "Author", clean(ev), used, "%d answer(s) explained its code correctly at level 2 or more%s" % (
             len(good), ", including what changed in its history" if history_good else "")
@@ -99,6 +105,9 @@ def project_verdict(j, turns):
     elif len(good) >= need_good and not history_ok:
         why = ("%d answer(s) explained the final code correctly, but none explained what changed in its history, "
                "which someone who only read the final code could not" % len(good))
+    elif len(good) >= need_good and not owner_ok:
+        why = ("%d answer(s) explained the code correctly, but none answered the doubt the repository raised (%s)"
+               % (len(good), ", ".join(sorted(set(f["kind"].replace("_", " ") for f in doubts)))))
     else:
         why = "%d good and %d weak answer(s): not enough either way" % (len(good), len(bad))
     return "Inconclusive", clean(ev), used, why

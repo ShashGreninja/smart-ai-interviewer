@@ -64,6 +64,15 @@ THRESHOLDS = {
                   "22 projects because every question it got could be answered from the final code. Missing this "
                   "answer leaves a project Inconclusive, never Not Author.",
     },
+    "author_min_ownership_answers_if_doubts": {
+        "value": 1,
+        "measures": "Correct ownership answers (level 2 or more) needed for Author when the repository raised an "
+                    "ownership doubt (bulk commit, short history, other authors, dates)",
+        "source": "Calibrated on sample personas: a persona that saw only the final code was credited as Author on a "
+                  "project that arrived in one commit, with only a partly correct answer about how it came together. "
+                  "A doubt the repository raised should be answered before crediting authorship. Missing this answer "
+                  "leaves a project Inconclusive, never Not Author.",
+    },
     "history_fix_max_lines": {
         "value": 40,
         "measures": "Lines added plus deleted in a commit for its one-line changes to count as a fix worth asking about",

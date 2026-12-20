@@ -58,6 +58,15 @@ class ReportRules(unittest.TestCase):
         hist["item"]["kind"] = "history:removed"
         self.assertEqual(report.project_verdict(j, final_code_only + [hist])[0], "Author")
 
+    def test_ownership_doubt_must_be_answered_for_author(self):
+        j = judgement(flags=["bulk_commit"])
+        code_only = [turn(1, "correct", 2), turn(2, "correct", 3)]
+        v = report.project_verdict(j, code_only)
+        self.assertEqual(v[0], "Inconclusive")
+        self.assertIn("bulk commit", v[3])
+        owned = turn(3, "correct", 2, area="ownership")
+        self.assertEqual(report.project_verdict(j, code_only + [owned])[0], "Author")
+
     def test_one_correct_answer_blocks_not_author(self):
         turns = [turn(1, "vague"), turn(2, "vague"), turn(3, "correct", 2)]
         v = report.project_verdict(judgement(flags=["other_authors"]), turns)
