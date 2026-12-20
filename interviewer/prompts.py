@@ -156,8 +156,12 @@ Earlier answers by the candidate:
 The answer to judge (turn {turn}):
 {answer}
 
-What earns each level in this area ({area}); the answer earns the highest level it fully shows:
+What earns each level in this area ({area}); the answer earns the highest level it shows:
 {rubric}
+
+Verdicts: "correct" = the main point the question asks about is right and nothing conflicts with the code; it does
+not need every point of the reference, the exact names or a long explanation. "partial" = some of it is right, but
+the main point is missing, only hinted at, or partly wrong. "wrong" = the main point conflicts with the code.
 
 First write your reason, then decide. Return JSON with the keys in this order:
 {{"reason": "one sentence on what was right or missing, naming the code",
@@ -171,8 +175,8 @@ First write your reason, then decide. Return JSON with the keys in this order:
   "confidence": 1-5 (how sure you are of verdict and level: 5 = the code settles it, 1 = a guess),
   "follow_up": "one question on one line: dig deeper if the answer was vague or partial, otherwise go one level higher"}}"""
 
-REFERENCE = """Reference: what a fully correct answer to this question covers, taken from the code (it earns the level the
-question aims at; it may be incomplete, and an answer may say it in other words):
+REFERENCE = """Reference: points a strong answer to this question could make, taken from the code (it earns the level the
+question aims at; an answer may say it in other words, and a correct answer need not make every point):
 {expect}
 
 """
