@@ -8,6 +8,8 @@ record()  one short model call judging the answer (services/followup.py).
 notes() / report() / rank()   rule-based, no model.
 """
 
+import json
+import os
 import sys
 import time
 
@@ -169,6 +171,8 @@ class Copilot(object):
         if judged.strip():
             text = llm.default_backend().generate([followup.request(item, judged, turn, chunks, earlier)],
                                                   deadline=self._record_deadline(began))[0]
+        if os.environ.get("INTERVIEWER_JUDGE_LOG"):
+            self._log_judge_call(os.environ["INTERVIEWER_JUDGE_LOG"], item, judged, turn, chunks, earlier, text)
         absent = judgement.absent_tech(judged, project, self.store)
         others = judgement.authorship_conflicts(judged, project)
         result = followup.judge(item, candidate_answer, turn, chunks, earlier, text, absent, others)
@@ -181,6 +185,17 @@ class Copilot(object):
         if ev:
             feedback["evidence"] = ev
         return feedback
+
+    @staticmethod
+    def _log_judge_call(path, item, answer, turn, chunks, earlier, model_text):
+        """One JSON line per judged answer, for tests/eval/judge_bias.py to re-judge offline.
+        Only written when INTERVIEWER_JUDGE_LOG is set (never in the submitted runs)."""
+        keep = ("id", "area", "level", "project", "question", "expect", "kind")
+        row = {"item": dict((k, item.get(k)) for k in keep), "answer": answer, "turn": turn, "chunks": chunks,
+               "earlier": [{"turn": t["turn"], "question": t["question"], "answer": t["answer"]} for t in earlier],
+               "model_text": model_text}
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     @staticmethod
     def _record_deadline(began):
