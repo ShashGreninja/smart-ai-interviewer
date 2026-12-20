@@ -36,7 +36,7 @@ OWNERSHIP_FLAGS = ("bulk_commit", "short_history", "other_authors", "claim_by_ot
 def _good(t, sure=True):
     """A correct explanation of the code at level 2+. sure=False also takes answers the judge was unsure
     about: those never make Author, but they still stand in the way of Not Author."""
-    return (t["verdict"] == "correct" and t["credited"] >= 2 and t["matches_code"] != "no"
+    return (t["verdict"] == "correct" and t["credited"] >= 2 and t.get("matches_code") != "no"
             and t.get("grounded") is not False and (confident(t) or not sure))
 
 

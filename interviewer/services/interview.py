@@ -102,6 +102,8 @@ class Interview(object):
                 return False
         if self.history_pending():
             return False  # an author is credited only after a question the final code cannot answer
+        if len(self.turns) < QUESTION_LIMIT and self.near_verdict():
+            return False  # one more answer could settle a project
         return True
 
     # ---- suggest ---------------------------------------------------------
@@ -177,6 +179,7 @@ class Interview(object):
         remaining = QUESTION_LIMIT - len(self.turns)
         uncovered = [a for a in AREAS if self.asked_in(a) == 0]
         blocking = self.blocking() if self.mode == "ai_only" else []
+        near = self.near_verdict()
         best = None
         for item in left:
             area = item["area"]
@@ -186,6 +189,8 @@ class Interview(object):
             target = self.target_level(area)
             key = (
                 0 if area in uncovered else (1 if area in blocking else (3 if self.settled(area) else 2)),
+                # a project one correct answer short of a verdict gets the next question in the area
+                0 if item["project"] in near else 1,
                 -need,
                 # ownership asks about the history first: the final code alone cannot answer it
                 0 if self._history_first(item) else 1,
@@ -212,6 +217,34 @@ class Interview(object):
 
     def _project_load(self, project):
         return sum(1 for t in self.turns if t["item"]["project"] == project) // 3
+
+    def near_verdict(self):
+        """Projects one correct answer short of an Author verdict, with a question left that could
+        give it: no answer about them conflicts with the code, and the project has a history question,
+        answered already or still unasked (a project without one is not pushed: further answers about
+        the final code could come from reading it). One more question on such a project tells more than a
+        first question on another, so it comes first and AI-only mode does not stop before it."""
+        from .report import _good, _history_turn  # the same rule the report applies
+        need = heuristics.value("author_min_good_turns")
+        asked = [t["question"] for t in self.turns]
+        out = set()
+        for project in sorted(set(i["project"] for i in self.items if i.get("repo"))):
+            on = [t for t in self.turns if t["item"]["project"] == project]
+            good = [t for t in on if _good(t)]
+            if len(good) != need - 1 or len(on) >= heuristics.value("near_verdict_max_turns"):
+                continue
+            if any(t.get("contradicts") is not None or (t["verdict"] == "wrong" and t.get("matches_code") == "no") for t in on):
+                continue
+            left = [i for i in self.items if i["project"] == project and i["id"] not in self.used
+                    and not any(_similar(i["question"], q) >= 0.6 for q in asked)]
+            history = [i for i in self.items if i["project"] == project and i["kind"].startswith("history:")]
+            if not history:
+                continue  # without a history question, more answers about the final code could come from reading it
+            if not any(_history_turn(t) for t in good):
+                left = [i for i in left if i["kind"].startswith("history:")]
+            if left:
+                out.add(project)
+        return out
 
     # ---- asked -----------------------------------------------------------
     def asked(self, question):

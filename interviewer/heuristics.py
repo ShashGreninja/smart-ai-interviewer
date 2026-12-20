@@ -148,6 +148,15 @@ THRESHOLDS = {
                   "Graders?', arXiv 2603.29559). 3 is the middle of the scale; below it the judge says it is closer "
                   "to guessing. Such answers still show in the notes, marked for a human look.",
     },
+    "near_verdict_max_turns": {
+        "value": 4,
+        "measures": "Questions already asked about a project, from which a project one correct answer short of "
+                    "Author no longer gets the next question first or keeps an AI-only interview going",
+        "source": "Assumption, checked on the sample personas: in round 8 of the persona evaluation, 5-question "
+                  "interviews spread over two projects left every genuine author one correct answer short on each "
+                  "(doc/eval_results.md). 4 leaves room for one follow-up and one more question on the project, "
+                  "while an interview that keeps failing on it still ends.",
+    },
     "fallback_code_names": {
         "value": 3,
         "measures": "Names from the cited code (functions, files, variables) an answer must use to count as level 1 "

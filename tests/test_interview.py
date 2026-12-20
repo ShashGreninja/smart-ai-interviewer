@@ -68,6 +68,24 @@ class Selection(unittest.TestCase):
         self.assertEqual(iv.blocking(), [failed])
         self.assertEqual(self.ask(iv)["area"], failed)  # not the high-priority item of another area
 
+    def test_project_one_answer_short_of_a_verdict_comes_first(self):
+        def on(project, it):
+            return dict(it, project=project, repo=project.lower())
+        items = [
+            on("A", item("a1", "ownership", 2, "What did commit abc change in config.js?", kind="history:change")),
+            on("B", item("b1", "design_reasoning", 3, "Why does the store keep notes in one JSON file?", priority=90)),
+            on("A", item("a2", "design_reasoning", 3, "Why does the game loop use a fixed timestep?", priority=10)),
+            on("A", item("a3", "understanding", 2, "How does the river scroll past the raft?")),
+            on("B", item("b2", "job_fit", 2, "How do you test the search command?")),
+        ]
+        iv = Interview(items, [], [], "ai_only")
+        self.assertEqual(self.ask(iv)["id"], "a1")
+        answer(iv, "correct", 3)  # A has one correct answer, on its history
+        self.assertEqual(iv.near_verdict(), {"A"})
+        self.assertEqual(self.ask(iv)["id"], "a2")  # not B's higher-priority question in the same area
+        answer(iv, "correct", 3)
+        self.assertEqual(iv.near_verdict(), set())  # A now has the two answers it needs
+
 
 if __name__ == "__main__":
     unittest.main()
