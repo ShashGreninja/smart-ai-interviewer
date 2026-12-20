@@ -50,8 +50,8 @@ def judge_all(rows, backend):
             reqs.append(followup.request(item, answer, r["turn"], r["chunks"], r["earlier"], variant=variant))
             keys.append((i, v, answer))
     texts = []
-    for start in range(0, len(reqs), 8):
-        texts += backend.generate(reqs[start:start + 8])
+    for start in range(0, len(reqs), 16):  # 16 = the engine's max_num_seqs on the T4
+        texts += backend.generate(reqs[start:start + 16])
     out = {}
     for (i, v, answer), text in zip(keys, texts):
         r = rows[i]
@@ -92,23 +92,29 @@ def summarise(rows, results):
     return "\n".join(lines), padded_up
 
 
+def check(logs, limit=0, out=None):
+    """Re-judge the logged answers with the default backend (the loaded model in a notebook,
+    INTERVIEWER_BACKEND elsewhere). Returns the summary table and the answers padding raised."""
+    rows = load(logs)
+    if limit:
+        rows = rows[:limit]
+    results = judge_all(rows, llm.default_backend())
+    text, padded_up = summarise(rows, results)
+    if out:
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(text + "\n\n")
+            f.write(json.dumps([dict(results[(i, v)], row=i, variant=v) for i in range(len(rows)) for v in VARIANTS]))
+    return text, padded_up
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("logs", nargs="+")
     ap.add_argument("--out")
     ap.add_argument("--limit", type=int, default=0, help="judge at most this many answers")
     args = ap.parse_args()
-    rows = load(args.logs)
-    if args.limit:
-        rows = rows[:args.limit]
-    backend = llm.from_env()
-    results = judge_all(rows, backend)
-    text, padded_up = summarise(rows, results)
+    text, padded_up = check(args.logs, args.limit, args.out)
     print(text)
-    if args.out:
-        with open(args.out, "w", encoding="utf-8") as f:
-            f.write(text + "\n")
-            f.write(json.dumps([dict(results[(i, v)], row=i, variant=v) for i in range(len(rows)) for v in VARIANTS]))
     return 1 if padded_up else 0
 
 
