@@ -24,14 +24,17 @@ from .services import followup, history, interview, judgement, projsummary, ques
 from .services.judgement import judge_project
 
 
-# record() has 20 s. The judging call gets this much; past it the rule-based judgement is used.
-# The rest is left for retrieval, the repository checks and the evidence (well under a second).
-RECORD_MODEL_SECONDS = 14
+# record() has 20 s. The judging call must be done this many seconds after record() begins; past
+# it the rule-based judgement is used. The rest covers retrieval, the repository checks and the
+# evidence: well under a second normally, but a machine short of memory was measured taking 6 s.
+# The slowest judging call measured on the T4 took 8 s.
+RECORD_MODEL_UNTIL = 13
 
 # start() has 600 s. Both batched model calls must be done by this many seconds after start()
-# begins; a batch still running then is dropped for the rule-based fallbacks. The 60 s left over
-# cover the repository checks, history mining and the brief, which take a few seconds.
-START_MODEL_SECONDS = 540
+# begins; a batch still running then is dropped for the rule-based fallbacks. The time left over
+# covers the repository checks, history mining and the brief: a few seconds on the T4, but up to
+# about 120 s in total on a machine short of memory.
+START_MODEL_SECONDS = 460
 # Batch A (summaries, claim checks) may use at most this share of what is left, so batch B
 # (relevance, questions) always gets a turn.
 BATCH_A_SHARE = 0.6
@@ -145,6 +148,7 @@ class Copilot(object):
         return {}
 
     def record(self, candidate_answer):
+        began = time.time()
         iv = self.interview
         item = iv.current
         turn = len(iv.turns) + 1
@@ -164,7 +168,7 @@ class Copilot(object):
         text = ""
         if judged.strip():
             text = llm.default_backend().generate([followup.request(item, judged, turn, chunks, earlier)],
-                                                  deadline=RECORD_MODEL_SECONDS)[0]
+                                                  deadline=self._record_deadline(began))[0]
         absent = judgement.absent_tech(judged, project, self.store)
         others = judgement.authorship_conflicts(judged, project)
         result = followup.judge(item, candidate_answer, turn, chunks, earlier, text, absent, others)
@@ -177,6 +181,10 @@ class Copilot(object):
         if ev:
             feedback["evidence"] = ev
         return feedback
+
+    @staticmethod
+    def _record_deadline(began):
+        return max(1.0, RECORD_MODEL_UNTIL - (time.time() - began))
 
     def notes(self):
         return notes_service.build(self.judgements, self.interview.turns)
