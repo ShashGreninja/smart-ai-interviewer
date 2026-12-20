@@ -8,9 +8,9 @@ Everything here is rule-based and fast; no model call. The selection is determin
 2. Otherwise an area with no question yet goes first; in AI-only mode next an area whose
    only answer earned nothing (it needs a second try before the interview can end); then
    the area with the most unused budget (plan: ownership 3, understanding 2, design
-   reasoning 3, job fit 2). Within it, the item closest to one level above what the
-   candidate has already shown, by priority, then by id. A question close to one already
-   asked is never asked again.
+   reasoning 3, job fit 2); an area whose level is settled (see bounds) comes last. Within
+   it, the item closest to the middle of what the answers so far leave open, by priority,
+   then by id. A question close to one already asked is never asked again.
 3. When the interviewer asks their own question, it is matched to a backlog item or
    classified by keywords, and it counts towards coverage like a suggested question.
 4. In AI-only mode the interview ends when every area has a judged answer and enough
@@ -24,6 +24,7 @@ import re
 
 from .. import heuristics
 from ..retrieval import tokens
+from .followup import confident
 from .questions import AREAS, best_for_requirement, match_requirement, one_line
 
 QUESTION_LIMIT = 10
@@ -61,6 +62,35 @@ class Interview(object):
     def best_level(self, area):
         return max([t["credited"] for t in self.turns if t["item"]["area"] == area] or [0])
 
+    def bounds(self, area):
+        """What the answers so far say about the candidate's level in an area, as (lowest, highest).
+
+        The lower bound is the best level credited. The upper bound starts at 4 and drops to L-1
+        when a model-judged answer to a question aimed at level L did not reach L (an empty answer
+        counts too; the rule-based fallback, an answer aimed at the evaluator and an answer the judge
+        was unsure about do not). It never falls below the lower bound, so one good answer after a
+        bad one restores it. The next question in the area aims at the middle of the gap, the level
+        whose answer tells the most (computerised adaptive testing: GENCAT, arXiv 2602.20020; LACAT,
+        EMNLP Findings 2024); when the bounds meet, the area is settled."""
+        lo, hi = self.best_level(area), 4
+        for t in self.turns:
+            if t["item"]["area"] != area or t.get("injection"):
+                continue
+            judged = t.get("source") == "model" or t["verdict"] == "no_answer"
+            if judged and confident(t) and t["credited"] < t["item"]["level"]:
+                hi = min(hi, t["item"]["level"] - 1)
+        return lo, max(lo, hi)
+
+    def target_level(self, area):
+        if self.asked_in(area) == 0:
+            return FIRST_LEVEL[area]
+        lo, hi = self.bounds(area)
+        return max(1, (lo + 1 + hi) // 2) if lo < hi else hi
+
+    def settled(self, area):
+        lo, hi = self.bounds(area)
+        return self.asked_in(area) > 0 and lo == hi
+
     def enough_evidence(self):
         if len(self.turns) < heuristics.value("ai_only_min_turns"):
             return False
@@ -90,7 +120,18 @@ class Interview(object):
         if item is None:
             return None, "No prepared question is left for this candidate."
         self.pending = item
-        return item, item["reason"]
+        return item, item["reason"] + " " + self.level_note(item)
+
+    def level_note(self, item):
+        area = item["area"]
+        name = area.replace("_", " ")
+        if self.asked_in(area) == 0:
+            return "No answer in %s yet; this question aims at level %d." % (name, item["level"])
+        lo, hi = self.bounds(area)
+        if lo == hi:
+            return "The level in %s looks settled at %d; this question aims at level %d." % (name, lo, item["level"])
+        return "The level in %s is between %d and %d so far; this question aims at level %d." % (
+            name, lo, hi, item["level"])
 
     def _follow_up(self):
         if not self.turns:
@@ -142,9 +183,9 @@ class Interview(object):
             need = BUDGET[area] - self.asked_in(area)
             if remaining <= len(uncovered) and area not in uncovered:
                 continue  # the questions left go to areas without any answer yet
-            target = max(FIRST_LEVEL[area], self.best_level(area) + 1)
+            target = self.target_level(area)
             key = (
-                0 if area in uncovered else (1 if area in blocking else 2),
+                0 if area in uncovered else (1 if area in blocking else (3 if self.settled(area) else 2)),
                 -need,
                 # ownership asks about the history first: the final code alone cannot answer it
                 0 if self._history_first(item) else 1,
