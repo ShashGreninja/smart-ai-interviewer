@@ -59,10 +59,12 @@ THRESHOLDS = {
     "author_min_history_answers": {
         "value": 1,
         "measures": "Correct answers to questions about the project's history (code that was removed or a one-line "
-                    "fix) needed for Author, when the history has such a moment",
+                    "fix) needed for Author; a project whose history has no such moment cannot be Author",
         "source": "Calibrated on sample personas: a persona that saw only the final code was credited as Author on 6 of "
-                  "22 projects because every question it got could be answered from the final code. Missing this "
-                  "answer leaves a project Inconclusive, never Not Author.",
+                  "22 projects because every question it got could be answered from the final code. In round 10, on "
+                  "the two projects without a history question, that persona gave 3 correct answers about the final "
+                  "code and the genuine author 2, so answers about the final code alone do not separate them. Missing "
+                  "this answer leaves a project Inconclusive, never Not Author.",
     },
     "author_min_ownership_answers_if_doubts": {
         "value": 1,

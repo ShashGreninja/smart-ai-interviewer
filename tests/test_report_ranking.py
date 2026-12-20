@@ -24,11 +24,23 @@ def turn(n, verdict, credited=0, source="model", area="understanding", matches="
             "item": {"project": "P", "area": area}, "evidence": [dict(ANSWER, turn=n)]}
 
 
+def history_turn(n, credited=2, area="ownership"):
+    t = turn(n, "correct", credited, area=area)
+    t["item"]["kind"] = "history:removed"
+    return t
+
+
 class ReportRules(unittest.TestCase):
-    def test_two_good_answers_make_author(self):
-        v = report.project_verdict(judgement(), [turn(1, "correct", 2), turn(2, "correct", 3)])
+    def test_two_good_answers_with_one_on_the_history_make_author(self):
+        j = dict(judgement(), history_questions=1)
+        v = report.project_verdict(j, [turn(1, "correct", 2), history_turn(2, 3)])
         self.assertEqual(v[0], "Author")
         self.assertTrue(v[1])
+
+    def test_without_a_history_question_answers_about_the_final_code_are_not_enough(self):
+        v = report.project_verdict(judgement(), [turn(1, "correct", 2), turn(2, "correct", 3), turn(3, "correct", 3)])
+        self.assertEqual(v[0], "Inconclusive")
+        self.assertIn("no change to ask about", v[3])
 
     def test_failed_answers_without_repository_doubts_stay_inconclusive(self):
         v = report.project_verdict(judgement(), [turn(1, "vague"), turn(2, "vague"), turn(3, "vague")])
@@ -59,8 +71,8 @@ class ReportRules(unittest.TestCase):
         self.assertEqual(report.project_verdict(j, final_code_only + [hist])[0], "Author")
 
     def test_ownership_doubt_must_be_answered_for_author(self):
-        j = judgement(flags=["bulk_commit"])
-        code_only = [turn(1, "correct", 2), turn(2, "correct", 3)]
+        j = dict(judgement(flags=["bulk_commit"]), history_questions=1)
+        code_only = [turn(1, "correct", 2), history_turn(2, 3, area="understanding")]
         v = report.project_verdict(j, code_only)
         self.assertEqual(v[0], "Inconclusive")
         self.assertIn("bulk commit", v[3])

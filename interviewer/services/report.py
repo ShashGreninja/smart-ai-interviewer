@@ -5,10 +5,11 @@ a false accusation of a genuine author costs more than a missed cheater.
 
   Author        the candidate explained the project's own code correctly, at level 2 or
                 more, in enough turns (author_min_good_turns), with no answer that
-                conflicts with the code or with another answer, and, when the history
-                has a moment to ask about, answered at least one such question
-                correctly (author_min_history_answers): the final code alone cannot
-                answer it, so reading or prompting an AI on the code is not enough
+                conflicts with the code or with another answer, and answered at least
+                one question about the history correctly (author_min_history_answers):
+                the final code alone cannot answer it, so reading or prompting an AI on
+                the code is not enough. A project whose history has nothing to ask about
+                stays Inconclusive
   Not Author    the repository raised ownership doubts (flags or contradicted claims)
                 AND the candidate failed to explain the code in enough turns
                 (not_author_min_bad_turns) AND at least one answer stated something the
@@ -83,11 +84,11 @@ def project_verdict(j, turns):
                                  "answers the repository shows wrong" if len(shown_wrong) >= need_conflict
                                  else "no answer the repository shows wrong", j["name"]))
     history_good = [t for t in good if _history_turn(t)]
-    if j.get("history_questions"):
-        used.append(heuristics.entry("author_min_history_answers", len(history_good),
-                                     "a history question answered correctly" if history_good
-                                     else "no history question answered correctly", j["name"]))
-    history_ok = not j.get("history_questions") or len(history_good) >= heuristics.value("author_min_history_answers")
+    used.append(heuristics.entry("author_min_history_answers", len(history_good),
+                                 "a history question answered correctly" if history_good
+                                 else ("no history question answered correctly" if j.get("history_questions")
+                                       else "the history has no moment to ask about"), j["name"]))
+    history_ok = len(history_good) >= heuristics.value("author_min_history_answers")
     owner_good = [t for t in good if t["item"]["area"] == "ownership"]
     if doubts:
         used.append(heuristics.entry("author_min_ownership_answers_if_doubts", len(owner_good),
@@ -110,6 +111,9 @@ def project_verdict(j, turns):
         why = "not discussed in the interview"
     elif conflict:
         why = "answers conflict with the code or with each other, but not enough for a verdict"
+    elif len(good) >= need_good and not history_ok and not j.get("history_questions"):
+        why = ("%d answer(s) explained the final code correctly, but its history has no change to ask about, and "
+               "answers about the final code alone could come from reading it" % len(good))
     elif len(good) >= need_good and not history_ok:
         why = ("%d answer(s) explained the final code correctly, but none explained what changed in its history, "
                "which someone who only read the final code could not" % len(good))
