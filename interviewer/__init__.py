@@ -9,6 +9,7 @@ notes() / report() / rank()   rule-based, no model.
 """
 
 import sys
+import time
 
 from . import llm
 from .evidence import EvidenceStore, clean, read_text
@@ -27,11 +28,20 @@ from .services.judgement import judge_project
 # The rest is left for retrieval, the repository checks and the evidence (well under a second).
 RECORD_MODEL_SECONDS = 14
 
+# start() has 600 s. Both batched model calls must be done by this many seconds after start()
+# begins; a batch still running then is dropped for the rule-based fallbacks. The 60 s left over
+# cover the repository checks, history mining and the brief, which take a few seconds.
+START_MODEL_SECONDS = 540
+# Batch A (summaries, claim checks) may use at most this share of what is left, so batch B
+# (relevance, questions) always gets a turn.
+BATCH_A_SHARE = 0.6
+
 
 class Copilot(object):
 
     # ---- preparation ---------------------------------------------------
     def start(self, resume, repos, job_description, build_results, mode):
+        self._model_until = time.time() + START_MODEL_SECONDS
         self.mode = mode
         resume_text = read_text(resume["text_path"])
         jd_text = read_text(job_description["path"])
@@ -79,7 +89,8 @@ class Copilot(object):
             for pos, req in judgement.claim_requests(j, ci):
                 requests.append(req)
                 slots.append(("claim", j, pos, req["allowed"]))
-        outputs = backend.generate(requests) if requests else []
+        left = max(1.0, self._model_until - time.time())
+        outputs = backend.generate(requests, deadline=left * BATCH_A_SHARE) if requests else []
         for (kind, j, pos, allowed), text in zip(slots, outputs):
             ci = self.code_indexes[j["repo"]]
             if kind == "summary":
@@ -99,7 +110,8 @@ class Copilot(object):
             req, allowed = questions.request(j, self.code_indexes[j["repo"]])
             requests.append(req)
             slots.append(("questions", j, allowed))
-        outputs = backend.generate(requests) if requests else []
+        left = max(1.0, self._model_until - time.time())
+        outputs = backend.generate(requests, deadline=left) if requests else []
         self.model_questions = []
         for (kind, j, allowed), text in zip(slots, outputs):
             if kind == "relevance":
