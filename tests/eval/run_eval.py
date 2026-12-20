@@ -257,7 +257,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(ROOT, "runs", "eval"))
     ap.add_argument("--candidates", nargs="*", default=["01", "02", "03", "04", "05", "06"])
-    ap.add_argument("--personas", nargs="*", default=PERSONAS)
+    ap.add_argument("--personas", nargs="*", default=PERSONAS, choices=PERSONAS)
     ap.add_argument("--job-description", default=None)
     args = ap.parse_args()
     cache = Cache(CACHE)
