@@ -181,6 +181,10 @@ def judge(item, answer, turn, chunks, earlier, model_text, absent=(), others_wro
     follow = one_line(follow, 250) if isinstance(follow, str) and follow.strip() else None
     if follow and not follow.endswith("?"):
         follow = None
+    if follow and item["project"].lower() not in follow.lower():
+        # A candidate with two projects must know which one a follow-up is about; otherwise a
+        # correct answer about the other project reads as one that contradicts this code.
+        follow = "About %s: %s" % (item["project"], follow)
     reason = one_line(data.get("reason") or "", 260) or "No reason given."
     specific = specific_terms(answer, item["question"], chunks)
     grounded = None
