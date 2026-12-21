@@ -201,6 +201,10 @@ def build(judgements, turns, reqs, store):
         used.append(heuristics.entry("specific_terms_min", downgraded,
                                      "answers that named nothing specific to the code were not credited",
                                      "number of such answers"))
+    templates = sum(1 for t in turns if t.get("template"))
+    if templates:
+        used.append(heuristics.entry("template_answer", templates,
+                                     "placeholder or template answers were not credited", "number of such answers"))
     unsure = sum(1 for t in turns if not confident(t))
     if unsure:
         used.append(heuristics.entry("judge_min_confidence", unsure,

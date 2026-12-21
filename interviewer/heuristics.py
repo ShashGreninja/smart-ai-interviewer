@@ -96,6 +96,15 @@ THRESHOLDS = {
                   "answers that only echo the question are not credited, whatever the model says; this guards "
                   "against fluent but empty answers.",
     },
+    "template_answer": {
+        "value": "placeholder / template text",
+        "measures": "Answers that are placeholder or template text (\"Placeholder answer\", \"Replace this with ...\", "
+                    "\"lorem ipsum\", \"your answer here\", a lone TODO or N/A)",
+        "source": "Kaggle T4 check (Dec 21): the starter kit's demo answer \"Placeholder answer 2. Replace this with "
+                  "what the candidate said.\" was credited at level 2 for SprintBoard, whose code uses "
+                  "`input.placeholder` and `pattern.replace`, so it passed the specific-terms rule. Such text is "
+                  "never credited, whatever the model says. Checked against 168 logged persona answers: none match.",
+    },
     "job_fit_level_cap": {
         "value": "relevance score + 1",
         "measures": "Highest job-fit level an answer can earn for a requirement, from how well the project shows it "

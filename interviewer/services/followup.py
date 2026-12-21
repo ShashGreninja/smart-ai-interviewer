@@ -67,6 +67,20 @@ def specific_terms(answer, question, chunks):
     return sorted(used & code_names(chunks))
 
 
+# Text that stands in for an answer rather than being one: the starter kit's demo script, form
+# templates, filler. Its words can match the code by chance (SprintBoard sets `input.placeholder`
+# and calls `pattern.replace`), so the specific-terms rule alone does not catch it.
+TEMPLATE = re.compile(
+    r"\bplaceholder (answer|text|response)\b|\breplace this( text)? with\b|\blorem ipsum\b|"
+    r"\b(your|the candidate'?s?) (answer|response) (goes )?here\b|^\s*(todo|tbd|n/?a|none|-+|\.+)\s*[.!]?\s*$",
+    re.IGNORECASE)
+
+
+def is_template(answer):
+    """True when the answer is a placeholder or template, not something a candidate said."""
+    return bool(TEMPLATE.search(answer or ""))
+
+
 def context_chunks(item, answer, code_index):
     """The chunks the question is about, plus the best matches for question and answer."""
     if code_index is None:
@@ -214,6 +228,11 @@ def judge(item, answer, turn, chunks, earlier, model_text, absent=(), others_wro
                       "level is credited. Model view: " + reason)
         elif not grounded:
             credited = min(credited, 2)  # job fit beyond level 2 must show it in the project's code
+    template = is_template(answer)
+    if template:
+        # Neither credit nor blame: a placeholder says nothing for or against authorship.
+        verdict, credited, confidence, matches, contradicts = "vague", 0, None, "unclear", None
+        reason = "The answer is placeholder or template text, not an answer, so it is not judged. Model view: " + reason
     if absent and item["area"] in ("understanding", "ownership") and verdict in ("correct", "partial", "vague"):
         verdict, credited, matches, confidence = "wrong", 0, "no", None
         reason = ("The answer says the project uses %s, but no code in the repository does. Model view: %s"
@@ -228,7 +247,7 @@ def judge(item, answer, turn, chunks, earlier, model_text, absent=(), others_wro
         credited = cap
         reason += " Job fit is capped at level %d: the project shows this requirement only to that degree." % cap
     return {"verdict": verdict, "level": level, "credited": credited, "matches_code": matches, "grounded": grounded,
-            "specific_terms": specific[:8], "confidence": confidence,
+            "specific_terms": specific[:8], "confidence": confidence, "template": template,
             "contradicts": contradicts, "quote": exact_quote(original, data.get("quote")),
             "chunks": [c for c in cited if c in allowed], "source": "model",
             "injection": injection or data.get("injection") is True, "reason": reason, "follow_up": follow}
