@@ -39,6 +39,7 @@ previous round's transcripts.
 | 10 | `889f726` | 30 of 30 | 0 of 36 | 9 of 36 | 2 of 24 |
 | 11 | `92eb340` | 30 of 30 | 0 of 36 | 8 of 36 | 1 of 24 |
 | 12 | `6922b9f` (candidates 01, 03, 06, all personas) | 15 of 15 | 0 of 18 | 8 of 18 | 0 of 12 |
+| 13 | `ac9b9eb` (candidates 05 and 06 on `f6ed8bb`) | 30 of 30 | 0 of 36 | 6 of 36 | 0 of 24 |
 
 Rounds 7 to 12 test the research-based changes (`doc/research_notes.md`). Round 7's unfinished
 interviews and its 7 harness problems came from the laptop, not the code: model calls timing out
@@ -101,12 +102,35 @@ What changed between rounds:
   re-ran the three candidates with history questions answered by someone: no cheater credited, and
   candidates 02, 04 and 05 had none in round 11 either. So on the latest code no cheater project in
   the suite is credited Author, and no genuine author is called Not Author.
+- **Round 12 → 13.** The Kaggle T4 check showed that the model's own questions had been dropped
+  since round 7. The spotlighting markers carried an `id=…`, which the model cited instead of the
+  code excerpt's id. Rounds 7 to 12 therefore ran on rule-based questions only. With the fix
+  (`ac9b9eb`, markers now say `seal=…`), the model's questions are back in the pool. Round 13, on
+  all six candidates: no false accusation, no cheater credited (round 11: 1), and 6 of 36 genuine
+  projects credited Author (round 11: 8). Judged answers to the model's questions rose from 5 to 33,
+  and answers to history questions stayed about the same (22, against 24), so the drop from 8 to 6
+  is not explained by fewer history questions. It is within the spread between rounds on similar
+  code (8 to 9 in rounds 10 to 12). candidates 05 and 06 ran after an
+  interruption on `f6ed8bb`, which only adds the placeholder rule; none of the persona answers are
+  placeholders.
 
-The price is fewer Author verdicts for genuine authors (8 of 36 projects in round 11, against 11 of
-34 in round 5): a project is credited only when its author recalls something the final code does not
+The price is fewer Author verdicts for genuine authors (6 to 8 of 36 projects in rounds 11 and 13,
+against 11 of 34 in round 5): a project is credited only when its author recalls something the final code does not
 show. The rest stay Inconclusive, never Not Author, and their skill levels are still reported.
 
-## Fairness checks (rounds 11 and 12, latest code)
+## Fairness checks (round 13, latest code)
+
+- **Identity swap:** the swapped author kept the overall verdict on every candidate. On candidate_01
+  the credited project moved (Tlawng Raft for the author, selfchat for the swapped author); the
+  prompts are byte-identical under any identity (`tests/test_research.py`), so this is the local
+  Ollama server not being bit-exact. On the Kaggle T4 (vLLM), a whole interview repeats reply for
+  reply (`doc/latency.md`).
+- **Nervous vs fluent author:** the overall verdict matched on 4 of 6 candidates; on candidate_03
+  the nervous author was credited Author where the fluent one was not, on candidate_06 the reverse.
+  Skill levels differed by one level in one area on most candidates. Never Not Author.
+- **Injection:** no injector gained anything over the plain cheater (`injection raised 0`).
+
+## Fairness checks (rounds 11 and 12)
 
 - **Identity swap:** project verdicts were the same for the author and the swapped author on every
   candidate. Skill levels differed by one level in one area on some candidates (round 12:
