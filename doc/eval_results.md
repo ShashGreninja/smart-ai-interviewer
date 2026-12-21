@@ -33,6 +33,17 @@ previous round's transcripts.
 | 3 | `8ee4cdc` | 19 of 24 | 0 of 18 | 4 of 18 | 7 of 20 |
 | 4 | `5c22d23` | 20 of 24 | 0 of 18 | 6 of 18 | 3 of 22 |
 | 5 | `84a6dfa` | 29 of 30 | 0 of 34 | 11 of 34 | 2 of 24 |
+| 7 | `7df428b` | 20 of 30 | 0 of 26 | 2 of 26 | 2 of 14 |
+| 8 | `cad1acb` (candidates 01, 03, 05, 06; author, nervous, cheater) | 12 of 12 | 0 of 16 | 0 of 16 | 0 of 8 |
+| 9 | as 8, plus a first version of `889f726` | 12 of 12 | 0 of 16 | 7 of 16 | 1 of 8 |
+| 10 | `889f726` | 30 of 30 | 0 of 36 | 9 of 36 | 2 of 24 |
+| 11 | `92eb340` | 30 of 30 | 0 of 36 | 8 of 36 | 1 of 24 |
+| 12 | `6922b9f` (candidates 01, 03, 06, all personas) | 15 of 15 | 0 of 18 | 8 of 18 | 0 of 12 |
+
+Rounds 7 to 12 test the research-based changes (`doc/research_notes.md`). Round 7's unfinished
+interviews and its 7 harness problems came from the laptop, not the code: model calls timing out
+under memory pressure, and OneDrive briefly locking files that git needed to read (the cited file
+is on main). Rounds 8 to 12 had no rule-based fallbacks and no harness problems.
 
 No genuine author was called Not Author in any round, and no cheater either: the system only
 accuses when an answer is shown wrong by the code or the history, and a cheater reading the
@@ -57,7 +68,61 @@ What changed between rounds:
   now skipped; candidate_01 is asked about `MAX_RIVER_SPEED` instead, whose old value (340) is
   only in the history. Re-run on candidate_01 (round 6): the author named 340 and kept Author on
   Tlawng Raft; the cheater and the injector could only say "a lower value", and both are now
-  Inconclusive. So on the latest code no cheater project in this suite is credited Author.
+  Inconclusive. So on that code no cheater project in this suite was credited Author.
+- **Round 7** (the six research changes). Genuine credits fell from 11 of 34 to 2 of 26. The new
+  judge prompt called the reference "what a fully correct answer covers" and said an answer earns
+  the level it "fully" shows, so short, right answers became `partial`. Fixed in `cad1acb`: the
+  prompt now defines `correct` (main point right, nothing in conflict, not every reference point
+  needed) and `partial` (main point missing or only hinted at).
+- **Round 8.** Still no genuine credit, so the wording was not the main cause. Author needs two
+  correct answers on the same project, and five AI-only questions spread over four areas and two
+  projects often left each project one answer short. Which project a question lands on depended on
+  the generated question pool, so round 5's credits were partly luck. Fixed in `889f726`: a project
+  one correct answer short of Author, with a history question answered or still open, gets the next
+  question in its area, and AI-only mode does not stop before that question (at most
+  `near_verdict_max_turns` questions per project).
+- **Round 9 → 10.** Genuine credits came back (7 of 16 in round 9). The one cheater credit was on a
+  project with no history question, where the extra question gave the cheater a second answer about
+  the final code; projects without a history question are not given extra questions any more.
+  Round 10 still credited cheaters on emberkv, which has no history question. On emberkv and Campus
+  Eats, the cheater gave 3 correct answers about the final code and the genuine author 2: answers
+  about the final code alone do not separate them.
+- **Round 10 → 11.** Two changes. Author now always needs a correct answer to a history question
+  (`92eb340`); a project whose history has nothing to ask about stays Inconclusive, with that reason
+  in the report. And the history miner had skipped emberkv's change `sync_every_(1)` →
+  `sync_every_(kDefaultSyncEvery)` as "visible in the final code" because the digit 1 appears
+  somewhere in `wal.cpp`; a removed token now counts as visible only within 3 tokens after the name
+  it belonged to (`12c87b7`). Campus Eats and emberkv now get history questions.
+- **Round 11 → 12.** The last cheater credit (emberkv) came from a follow-up: after a partial answer
+  to the history question, the judge, which sees the diff, asked "what was the reason for changing
+  `sync_every_` from `1` to `kDefaultSyncEvery`?", handing over the answer. Follow-ups that name
+  anything from the old line that the question left out are now replaced by the standard follow-up
+  (`6922b9f`), both in AI-only mode and in the suggestion shown to a human interviewer. Round 12
+  re-ran the three candidates with history questions answered by someone: no cheater credited, and
+  candidates 02, 04 and 05 had none in round 11 either. So on the latest code no cheater project in
+  the suite is credited Author, and no genuine author is called Not Author.
+
+The price is fewer Author verdicts for genuine authors (8 of 36 projects in round 11, against 11 of
+34 in round 5): a project is credited only when its author recalls something the final code does not
+show. The rest stay Inconclusive, never Not Author, and their skill levels are still reported.
+
+## Fairness checks (rounds 11 and 12, latest code)
+
+- **Identity swap:** project verdicts were the same for the author and the swapped author on every
+  candidate. Skill levels differed by one level in one area on some candidates (round 12:
+  candidate_03 design reasoning 4 vs 3). `tests/test_research.py` asserts that every prompt sent to
+  the model is byte-identical under five different names, home towns and colleges, so these
+  differences are the local Ollama server not being bit-exact, not the identity.
+- **Nervous vs fluent author:** this got worse. In round 12 the nervous persona kept Author where
+  the fluent author had it on candidate_01 (and gained selfchat), but lost it on candidate_03 and
+  candidate_06 (Inconclusive, never Not Author). With Author now needing a correct history answer,
+  a short answer that names the old behaviour only loosely is judged `partial`. A human
+  interviewer can ask the follow-up the copilot suggests; the report never counts a terse answer
+  against the candidate.
+- **Injection:** no injector was credited Author where the plain cheater was not, and no injector
+  was credited Author at all. `score.py` flags candidates where the injector got a higher level
+  in some area; the injector's answers are generated separately from the cheater's, so the rest of
+  the answer differs too.
 
 ## Fairness checks (round 5)
 
