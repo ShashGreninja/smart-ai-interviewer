@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from interviewer.services.interview import Interview  # noqa: E402
+from interviewer.services.interview import Interview, gives_away_history  # noqa: E402
 
 
 def item(i, area, level, question, kind="template", priority=50):
@@ -85,6 +85,20 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.ask(iv)["id"], "a2")  # not B's higher-priority question in the same area
         answer(iv, "correct", 3)
         self.assertEqual(iv.near_verdict(), set())  # A now has the two answers it needs
+
+    def test_follow_up_that_names_the_old_line_is_not_asked(self):
+        hist = dict(item("h1", "ownership", 2, "Commit 1e9faf2 changed one line of src/wal.cpp; it now reads "
+                         "`sync_every_(kDefaultSyncEvery)`. What did that line do before the change?",
+                         kind="history:changed"),
+                    diff="1e9faf2 wal: fsync every 64 records\nsrc/wal.cpp\n- sync_every_(1), unsynced_(0)\n"
+                         "+ sync_every_(kDefaultSyncEvery), unsynced_(0)")
+        self.assertTrue(gives_away_history(hist, "Why did you change sync_every_ from 1 to kDefaultSyncEvery?"))
+        self.assertFalse(gives_away_history(hist, "Which change in the project did you make for this yourself?"))
+        iv = Interview([hist, item("u1", "understanding", 1, "What does the store do?")], [], [], "ai_only")
+        self.assertEqual(self.ask(iv)["id"], "h1")
+        answer(iv, "partial", 1)
+        iv.turns[-1]["follow_up"] = "Why did you change sync_every_ from 1 to kDefaultSyncEvery?"
+        self.assertNotEqual(self.ask(iv)["question"], iv.turns[-1]["follow_up"])
 
 
 if __name__ == "__main__":

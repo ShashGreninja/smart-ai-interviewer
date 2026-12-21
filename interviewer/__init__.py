@@ -176,6 +176,8 @@ class Copilot(object):
         absent = judgement.absent_tech(judged, project, self.store)
         others = judgement.authorship_conflicts(judged, project)
         result = followup.judge(item, candidate_answer, turn, chunks, earlier, text, absent, others)
+        if result["follow_up"] and interview.gives_away_history(item, result["follow_up"]):
+            result["follow_up"] = None  # the judge saw the diff; its follow-up would hand over the old line
         result["follow_up"] = result["follow_up"] or followup.default_follow_up(item, result)
         ev = followup.evidence(item, result, turn, candidate_answer, self.store, code_index)
         ev = clean(ev + [self.store.commit(project["repo"], sha) for _p, _n, shas in others for sha in shas[:1]])

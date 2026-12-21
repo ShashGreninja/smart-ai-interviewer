@@ -151,6 +151,8 @@ class Interview(object):
             return None  # nor would one asked earlier in the interview
         if self.follow_ups.get(root, 0) >= heuristics.value("deeper_follow_ups"):
             return None
+        if gives_away_history(item, last["follow_up"]):
+            return None  # it would tell the candidate what the history question asks them to recall
         if len(self.turns) >= QUESTION_LIMIT - 1 and any(self.asked_in(a) == 0 for a in AREAS):
             return None  # the last question is kept for an area that has none yet
         return {"id": "f%d" % (len(self.turns) + 1), "root": root, "area": item["area"], "level": item["level"],
@@ -307,6 +309,22 @@ class Interview(object):
                 "claim": None,
                 "priority": 0, "evidence": [e for e in ev if e],
                 "reason": "The interviewer's own question, classified as %s at level %d." % (area, level)}
+
+
+def gives_away_history(item, follow_up):
+    """True when a follow-up to a history question names something from the old line that the
+    question left out on purpose (the judge sees the diff, so its follow-up can quote it):
+    "why did you change sync_every_ from 1 to kDefaultSyncEvery?" hands over the answer."""
+    from .history import _TOKEN
+    lines = (item.get("diff") or "").split("\n")
+    old = [l[2:] for l in lines if l.startswith("- ")]
+    new = [l[2:] for l in lines if l.startswith("+ ")]
+    if not old:
+        return False
+    kept = set(_TOKEN.findall(" ".join(new)))
+    gone = set(t for t in _TOKEN.findall(" ".join(old)) if t not in kept)
+    asked = set(_TOKEN.findall(re.sub(r"\b[0-9a-f]{7,40}\b", " ", item.get("question", ""))))  # not commit ids
+    return bool((gone - asked) & set(_TOKEN.findall(follow_up)))
 
 
 def _similar(a, b):
