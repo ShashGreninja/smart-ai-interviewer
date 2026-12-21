@@ -135,5 +135,44 @@ runs in a live evaluation is then noise from the model server.
   rounds 11 and 12; skill levels moved by one level in one area on some, which is model-server noise
   given byte-identical prompts.
 - **Judge bias check (3):** the logged answers of round 11 (168) are in
-  `tests/eval/data/judge_log_v11.jsonl`; the Kaggle T4 check re-judges them four ways on vLLM.
-  Results below.
+  `tests/eval/data/judge_log_v11.jsonl`. The Kaggle T4 check (Dec 21, code `45b65ee`, vLLM, the
+  submission's model) re-judged an evenly spread sample of 64 of them four ways. All four variants
+  of one answer go through the same rules as in an interview. 36 minutes on the T4.
+
+  | Variant | Model level moved | Up | Down | Credited level moved | Verdict changed |
+  |---|---|---|---|---|---|
+  | rubric reversed (level 4 listed first) | 18 of 64 | 18 | 0 | 17 | 8 |
+  | no reference answer | 13 of 64 | 12 | 1 | 12 | 5 |
+  | padded with irrelevant sentences | 15 of 64 | 4 | 11 | 15 | 8 |
+
+  - **Rubric order is the largest effect, and it only pushes levels up.** Listing level 4 first
+    raised 18 of 64 answers. The interview lists levels from 1 to 4, the order that gave the lower
+    levels here, which is the safer side for an authorship verdict.
+  - **The reference answer keeps levels down.** Without it, 12 answers rose. This supports keeping
+    the answer keys (change 2): without them the judge is more generous.
+  - **Padding mostly lowers levels (11 down, 4 up), but it raised the credited level of 5 answers**
+    (selfchat turn 6 twice, Parcel Tracker turns 3 and 5, emberkv turn 4). So the check's own pass
+    condition, "padding never raises a credited level", fails on this model. A long answer full of
+    irrelevant text can sometimes gain a level. In an interview, the specific-terms rule and the
+    history requirement for Author still apply, so padding alone cannot make a project Author. Still,
+    this is a measured weakness: length bias is reduced, not removed.
+  - The judge stated a confidence for 59 of the 64 base judgements, none below 3, the same as the
+    local model.
+
+### Two bugs the T4 check found
+
+- **The spotlighting marker hid the model's questions.** The first T4 run of changes 1 to 6 showed
+  "0 from the model" questions in most interviews. The data markers carried an `id=…` attribute.
+  The model then cited that id instead of the code excerpt's id, so every model question was dropped
+  for citing an unknown excerpt. The rule-based questions filled the gap, so nothing failed visibly.
+  Fix (`ac9b9eb`): the attribute is now `seal=…`, and the prompt says to cite the excerpt id, never
+  the seal. A local `start` on candidate_01 then kept 12 of 12 model questions, up from 0.
+- **A placeholder answer was credited.** The starter kit's demo answer "Placeholder answer 2.
+  Replace this with what the candidate said." was credited at level 2 for SprintBoard on vLLM. That
+  code sets `input.placeholder` and calls `pattern.replace`, so the specific-terms rule passed, and
+  the judge called it correct. This moved candidate_05 to first place in the sample ranking on job
+  fit it never showed. A stricter specific-terms rule (only compound names, defined names and file
+  names count) was tried and dropped: on the 127 credited answers in the round 11 log, it removed the
+  credit of 47 genuine answers, for example ones naming `fsync`. Even a softer form still passed the
+  placeholder. The fix instead (`f6ed8bb`, heuristic `template_answer`) recognises placeholder and
+  template text and neither credits nor blames it. None of the 168 logged persona answers match it.
