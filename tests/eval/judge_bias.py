@@ -96,8 +96,9 @@ def check(logs, limit=0, out=None):
     """Re-judge the logged answers with the default backend (the loaded model in a notebook,
     INTERVIEWER_BACKEND elsewhere). Returns the summary table and the answers padding raised."""
     rows = load(logs)
-    if limit:
-        rows = rows[:limit]
+    if limit and len(rows) > limit:
+        # evenly spread over the log, so every candidate and persona is in the sample (deterministic)
+        rows = [rows[i * len(rows) // limit] for i in range(limit)]
     results = judge_all(rows, llm.default_backend())
     text, padded_up = summarise(rows, results)
     if out:
