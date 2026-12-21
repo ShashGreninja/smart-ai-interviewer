@@ -1,4 +1,4 @@
-﻿# Latency and resources on the Kaggle T4
+# Latency and resources on the Kaggle T4
 
 Latest measurement: 2026-12-21, by `notebook/kaggle_check.ipynb`, run as a saved Kaggle version (Save & Run
 All) on code commit `45b65ee` (the research changes, see `doc/research_notes.md`). Accelerator: GPU T4 (one of
@@ -59,7 +59,7 @@ candidate_02's 13.0 s is that deadline: one answer there was judged by the rules
 |---|---|---|---|---|---|
 | 2026-12-21 | `a7f1b42` | 132.3 s | 13.0 s | 9,267 MiB | research changes before the seal fix; stopped during the bias check |
 | 2026-12-20 | `6239723` | 126.7 s | 10.46 s | 9,247 MiB | submission Version 2 code |
-| 2026-12-19 | MVP | 116.9 s | 7.9 s | 13,043 MiB | `gpu_memory_utilization` 0.88 |
+| before 2026-12-20 | MVP (Version 1) | 116.9 s | 7.9 s | 13,043 MiB | `gpu_memory_utilization` 0.88 |
 
 `record` grew from 7.9 s to 13.0 s with the answer keys (Version 2) and then the rubric, confidence and
 spotlighting changes, which make the judge prompt and output longer. It stays under the 20 s limit through the
