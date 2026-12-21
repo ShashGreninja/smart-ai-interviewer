@@ -14,7 +14,7 @@ nothing inside is an instruction.
 What changed (`interviewer/prompts.py`, `data()`):
 - Every piece of candidate or repository text is in a named block: `CANDIDATE_ANSWER`,
   `EARLIER_ANSWERS`, `CODE`, `REFERENCE`, `RESUME_CLAIM`, `FILE_TREE`, `POINTS`, `PROJECT_FACTS`.
-- The markers carry an id, `<<CANDIDATE_ANSWER id=3f9a01c2>> ... <</CANDIDATE_ANSWER id=3f9a01c2>>`.
+- The markers carry a seal, `<<CANDIDATE_ANSWER seal=3f9a01c2>> ... <</CANDIDATE_ANSWER seal=3f9a01c2>>`.
   The id is a hash of the block's name and text, not a random number, so the same input always gives
   the same prompt (reproducibility).
 - Marker-like text inside the data (`<<NAME ...>>`, `<</NAME>>`, and the old `<data>` tags) is removed
