@@ -40,6 +40,7 @@ previous round's transcripts.
 | 11 | `92eb340` | 30 of 30 | 0 of 36 | 8 of 36 | 1 of 24 |
 | 12 | `6922b9f` (candidates 01, 03, 06, all personas) | 15 of 15 | 0 of 18 | 8 of 18 | 0 of 12 |
 | 13 | `ac9b9eb` (candidates 05 and 06 on `f6ed8bb`) | 30 of 30 | 0 of 36 | 6 of 36 | 0 of 24 |
+| 14 | `25b41bc` (author, nervous, cheater) | 18 of 18 | 0 of 24 | 5 of 24 | 0 of 12 |
 
 Rounds 7 to 12 test the research-based changes (`doc/research_notes.md`). Round 7's unfinished
 interviews and its 7 harness problems came from the laptop, not the code: model calls timing out
@@ -113,6 +114,19 @@ What changed between rounds:
   code (8 to 9 in rounds 10 to 12). candidates 05 and 06 ran after an
   interruption on `f6ed8bb`, which only adds the placeholder rule; none of the persona answers are
   placeholders.
+
+- **Round 13 → 14.** Reading round 13 showed that claims the repository contradicts (candidate_04's
+  Redis, JWT and Kubernetes, candidate_05's "three months" for a one-day history) were never put to
+  the candidate, and that a yes/no follow-up had listed the answer for a cheater ("log an error, or
+  silently skip them?"). Such a claim is now asked about before an AI-only interview ends, yes/no
+  follow-ups are replaced, and job questions ask for one decision instead of how the project shows a
+  requirement. For the same three personas: Author credits 5 of 24 (round 13: 4), cheaters 0 of 12
+  (0). Genuine authors explained a contradicted claim correctly 3 times and partly 3 times; cheaters
+  partly twice and once too vaguely to credit. Job questions got clearer, not more telling: fully
+  correct answers rose from 3 of 12 to 10 of 12 for genuine authors, but also from 2 of 6 to 6 of 7
+  for cheaters. A first attempt was stopped after four interviews, when a genuine author's two
+  answers about dates were counted as contradicting each other; that rule was fixed and the round
+  restarted. Three interviews were then repeated: two hit OneDrive file locks, one a model timeout.
 
 The price is fewer Author verdicts for genuine authors (6 to 8 of 36 projects in rounds 11 and 13,
 against 11 of 34 in round 5): a project is credited only when its author recalls something the final code does not
