@@ -83,6 +83,18 @@ class HistoryTest(unittest.TestCase):
         self.assertTrue(changed)
         self.assertFalse(any("25" in m["new"] for m in changed))  # "10" is still readable in the comment
 
+    def test_a_change_to_message_text_is_asked_about_last(self):
+        _write(self.repo, "app.py", "LIMIT = 10\n\ndef run(rows):\n    print('kept 5 rows')\n"
+                                    "    return [r for r in rows if len(r) <= LIMIT]\n")
+        _git(self.repo, "commit", "-q", "-am", "Print", date="2025-01-06T10:00:00")
+        _write(self.repo, "app.py", "LIMIT = 10\n\ndef run(rows):\n    print('kept 7 rows')\n"
+                                    "    return [r for r in rows if len(r) <= LIMIT]\n")
+        _git(self.repo, "commit", "-q", "-am", "Reword", date="2025-01-07T10:00:00")
+        j, store = self.project()
+        changed = [m for m in history.moments(j, store) if m["kind"] == "changed"]
+        self.assertEqual([m["minor"] for m in changed], [False, True])
+        self.assertIn("<= LIMIT", changed[0]["new"])
+
     def test_commits_by_other_accounts_are_not_asked_about(self):
         j, store = self.project(handles=["someone-else"])
         self.assertEqual(history.question_items(j, store, priority=58), [])

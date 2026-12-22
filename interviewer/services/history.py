@@ -28,7 +28,13 @@ _TEST_PATH = re.compile(r"(^|/)(tests?|spec|__tests__)/|(^|/)test_[^/]*$|_test\.
 _TOKEN = re.compile(r"[A-Za-z_]\w*|\d+(?:\.\d+)?|==|!=|<=|>=|&&|\|\||[<>+\-*/%]")
 
 
-def _defs(line):
+# Names every project has: asking why one of them went away says nothing about this project.
+_PLAIN_NAME = re.compile(r"^(home|main|page|index|handler|default|component|patch|delete|example\w*)$", re.I)
+_CHATTER = re.compile(r"\b(console\.|print\s*\(|log(?:ger|ging)?\.|raise\b|throw\b|getenv|process\.env)|"
+                      r"^\s*(import|from)\b", re.I)
+
+
+def definition(line):
     m = _DEF.match(line)
     return (m.group(1) or m.group(2)) if m else None
 
@@ -82,7 +88,7 @@ def _final_defs(store, repo, files):
         if not _CODE_FILE.search(path):
             continue
         for line in store.file_lines(repo, path) or []:
-            d = _defs(line)
+            d = definition(line)
             if d:
                 names.add(d)
     return names
@@ -138,6 +144,13 @@ def _change_score(old, new):
     return score
 
 
+def _minor(old, new):
+    """A change its author may well have forgotten: message text, logging or an import. Asked about only
+    when the history offers nothing better."""
+    text = re.compile(r"([\"'`])(?:\\.|(?!\1).)*\1")
+    return bool(_CHATTER.search(old + " " + new) or text.sub('""', old) == text.sub('""', new))
+
+
 def moments(j, store):
     """History moments of one project with a repository, best first. Empty when the history is too thin."""
     from .judgement import _author_key
@@ -166,7 +179,7 @@ def moments(j, store):
             existed = path in seen_files
             seen_files.add(path)
             for op, text in ops:
-                d = _defs(text) if op in ("+", "-") else None
+                d = definition(text) if op in ("+", "-") else None
                 if d and op == "+":
                     defined.setdefault(d, (sha, path))
                     removed.pop(d, None)
@@ -187,17 +200,18 @@ def moments(j, store):
                 score = _change_score(old, new)
                 if score and not _visible_in_final(store, repo, path, old, new):
                     changed.append({"kind": "changed", "sha": sha, "subject": c["subject"], "path": path,
-                                    "old": old, "new": new, "score": score, "timestamp": c["timestamp"],
+                                    "old": old, "new": new, "score": score, "minor": _minor(old, new),
+                                    "timestamp": c["timestamp"],
                                     "line": _final_line(store, repo, path, new)})
     out = []
     for name, (sha, path) in sorted(removed.items(), key=lambda kv: (by_sha[kv[1][0]]["timestamp"], kv[0])):
         c = by_sha[sha]
         if mine(c) and not name.lower().startswith("test") and not name.endswith("Test") \
-                and not _TEST_PATH.search(path):
+                and not _TEST_PATH.search(path) and not _PLAIN_NAME.match(name):
             out.append({"kind": "removed", "sha": sha, "subject": c["subject"], "path": path, "name": name,
                         "added_in": defined[name][0], "timestamp": c["timestamp"]})
     # one-line fixes: most telling first, then the newest; the line still on main is preferred
-    changed.sort(key=lambda m: (-m["score"], m["line"] is None, -m["timestamp"], m["path"]))
+    changed.sort(key=lambda m: (m["minor"], -m["score"], m["line"] is None, -m["timestamp"], m["path"]))
     return out[:2] + changed[:2]
 
 
@@ -217,6 +231,7 @@ def question_items(j, store, priority):
                       "A good answer says what `%s` did and why it was dropped, consistent with that commit."
                       % (sha7, m["subject"][:120], m["name"], m["path"], m["added_in"][:7], m["name"]))
             diff = "%s %s\nremoved: %s (from %s)" % (sha7, m["subject"][:120], m["name"], m["path"])
+            follow = "What went wrong or got in the way in %s before you removed `%s`?" % (j["name"], m["name"])
             level, why = 3, "Only the author knows why a part that is no longer in the code was removed."
         else:
             # The old line is left out of the question on purpose: shown both lines, anyone can explain
@@ -231,10 +246,11 @@ def question_items(j, store, priority):
             diff = "%s %s\n%s\n- %s\n+ %s" % (sha7, m["subject"][:120], m["path"], m["old"], m["new"])
             if m.get("line"):
                 ev.append(store.code(j["repo"], m["path"], m["line"], m["line"]))
+            follow = "What did you see go wrong in %s that made you change that line of %s?" % (j["name"], m["path"])
             level, why = 2, "The final code shows only the fixed line; the author remembers what it was before."
         items.append({"area": "ownership", "level": level, "project": j["name"], "repo": j["repo"],
                       "kind": "history:" + m["kind"], "priority": priority - len(items), "question": q,
-                      "reason": why, "expect": expect, "diff": diff, "evidence": ev})
+                      "reason": why, "expect": expect, "follow": follow, "diff": diff, "evidence": ev})
     return items
 
 
