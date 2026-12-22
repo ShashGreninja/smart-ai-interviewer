@@ -18,8 +18,11 @@ import re
 from ..evidence import clean
 
 AREAS = ("ownership", "understanding", "design_reasoning", "job_fit")
-PERSONAL = re.compile(r"\b(age|gender|married|marital|religio|nationality|ethnic|pregnan|disabilit|family|"
-                      r"where are you from|college|university|school)\w*", re.IGNORECASE)
+# Whole words only, and family or college only as the candidate's own: "agent", "a font family" and a
+# project called School Portal are about the work.
+PERSONAL = re.compile(r"\b(age|gender|married|marital|religio\w*|nationality|ethnic\w*|pregnan\w*|disabilit\w*|"
+                      r"how old are you|where are you from|(?:your|which|what) (?:own )?(?:family|wife|husband|spouse|"
+                      r"parents|children|health|caste|birthday|college|university|school))\b", re.IGNORECASE)
 
 
 def one_line(text, limit=300):
@@ -38,6 +41,16 @@ def _to_you(question):
 def _short(text, limit=110):
     text = one_line(text)
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "..."
+
+
+def _requirement(text, limit=110):
+    """A job requirement short enough to say aloud: a long one ("SQL: you can write ...") is named by its
+    label, because cutting its sentence short leaves something nobody would say."""
+    text = one_line(text)
+    label = text.split(":", 1)[0]
+    if len(text) > limit and len(label) <= 40:
+        text = label
+    return _short(text, limit).rstrip(".") + "."
 
 
 class Backlog(object):
@@ -121,9 +134,8 @@ def _claim_questions(b, j, priority):
     for pos, c in enumerate(j["claims"]):
         claim = _short(c["claim"])
         if c["status"] == "contradicted":
-            q = "Your resume says \"%s\" about %s. The repository does not show this. Can you explain?" % (claim, j["name"])
-            area, level, p, why = "ownership", 2, priority + 1, "The repository contradicts this claim: %s" % _short(c["why"], 140)
-        elif c["status"] == "verified" and any(e["type"] == "code" for e in c["evidence"]):
+            continue  # asked first, see build_backlog
+        if c["status"] == "verified" and any(e["type"] == "code" for e in c["evidence"]):
             code = [e for e in c["evidence"] if e["type"] == "code"][0]
             q = ("Your resume says \"%s\". How does %s implement it, step by step?" % (claim, code["path"]))
             area, level, p, why = "understanding", 2, priority, "The claim is shown in the code; the author should explain how it works."
@@ -160,13 +172,21 @@ def _commit_question(b, j, store, priority):
           evidence=[store.commit(j["repo"], pick["sha"][:12])])
 
 
-def _decision_questions(b, j, priority):
+def _decision_name(decision, ev, repo, store):
+    """The function or class a design choice is about: the one its text names, or the only one in the excerpt."""
+    from .history import definition
+    lines = (store.file_lines(repo, ev["path"]) or [])[ev["start_line"] - 1:ev["end_line"]]
+    names = [n for n in (definition(line) for line in lines) if n]
+    said = [n for n in names if re.search(r"(?<!\w)%s(?!\w)" % re.escape(n), decision)]
+    return said[0] if said else (names[0] if len(set(names)) == 1 else None)
+
+
+def _decision_questions(b, j, store, priority):
     for n, d in enumerate((j.get("summary") or {}).get("decisions", [])[:3]):
         ev = d["evidence"][0]
         b.add(area="design_reasoning", level=3, project=j["name"], repo=j["repo"], kind="decision",
               priority=priority - n, chunks=[d["chunk"]], expect=d["text"],
-              question="In %s lines %d-%d of %s, why did you choose this approach, and what does it cost?"
-                       % (ev["path"], ev["start_line"], ev["end_line"], j["name"]),
+              question=q,
               reason="Level 3: a design choice visible in the code. %s" % _short(d["text"], 140),
               evidence=d["evidence"])
     if j["repo"] is not None:
@@ -200,6 +220,13 @@ def match_requirement(text, reqs):
             best, overlap = i, n
     return best
 
+        name = _decision_name(d["text"], ev, j["repo"], store)
+        if name:
+            q = ("Look at `%s` in %s of %s. Why did you build it this way and not another, and what does that cost?"
+                 % (name, ev["path"], j["name"]))
+        else:
+            q = ("In %s lines %d-%d of %s, why did you choose this approach, and what does it cost?"
+                 % (ev["path"], ev["start_line"], ev["end_line"], j["name"]))
 
 def _job_questions(b, judgements, reqs, store, priority):
     musts = [(i, r) for i, r in enumerate(reqs) if r["priority"] == "must"] or list(enumerate(reqs))
@@ -207,13 +234,13 @@ def _job_questions(b, judgements, reqs, store, priority):
         best, best_score = best_for_requirement(judgements, i)
         if best is None:
             best_score = -1
-        req = _short(r["text"], 120)
+        req = _requirement(r["text"])
         jd_ev = store.jd_quote(r["line"])
         if best is not None and best_score >= 2:
             b.add(area="job_fit", level=3, project=best["name"], repo=best["repo"], kind="job", req=i,
                   req_cap=best_score + 1, priority=priority - rank,
-                  question="The job asks for: %s How does %s show this, and what would you do differently in production?"
-                           % (req if req.endswith(".") else req + ".", best["name"]),
+                  question="The job asks for: %s Pick one part of %s that shows it. What did you have to decide there, "
+                           "and what did that choice cost?" % (req, best["name"]),
                   reason="Job requirement the project covers (score %d of 3)." % best_score,
                   evidence=[jd_ev, best["history"]["evidence"]["last"]])
         else:
@@ -222,8 +249,7 @@ def _job_questions(b, judgements, reqs, store, priority):
             ev = [jd_ev] + ([target["history"]["evidence"]["last"]] if target and target["repo"] else [])
             b.add(area="job_fit", level=4, project=name, repo=target["repo"] if target else None, kind="job", req=i,
                   req_cap=max(best_score, 0) + 1, priority=priority - rank,
-                  question="The job asks for: %s Which part of %s comes closest to this, and what would you add or change "
-                           "so that it fully meets it?" % (req if req.endswith(".") else req + ".", name),
+                  question="The job asks for: %s %s" % (req, ask),
                   reason="Job requirement the projects show only loosely (best score %d of 3): tests whether the "
                          "candidate can adapt their work." % max(best_score, 0),
                   evidence=ev)
@@ -238,6 +264,20 @@ def build_backlog(judgements, reqs, store, code_indexes, model_items):
         _opener(b, with_repo[0], store, code_indexes.get(with_repo[0]["repo"]), priority=100)
     elif judgements:
         b.add(area="understanding", level=1, project=judgements[0]["name"], repo=None, kind="opener", priority=100,
+# A concrete question for a requirement the project hardly shows, by what the requirement is about (its
+# label, when it has one). The wording stays true when the project does have some of it.
+_GAPS = (
+    (re.compile(r"\b(databases?|sql|schemas?|data model\w*)\b", re.I),
+     "Which tables would you give %s if you designed its database today, and how would they connect?"),
+    (re.compile(r"\b(secur\w*|authenticat\w*)\b", re.I),
+     "What could a stranger misuse in %s, and what would you change to stop them?"),
+    (re.compile(r"\b(performan\w*|latency|scal(?:e|ing|ab\w*)|optimi[sz]\w*)\b", re.I),
+     "Which part of %s would get slow first, how would you measure it, and what would you change?"),
+    (re.compile(r"\b(tests?|tested|testing)\b", re.I),
+     "Which part of %s would you test first, what would that test check, and what would it miss?"),
+)
+
+
               question="In a few sentences, what does %s do, and which part of it did you build?" % judgements[0]["name"],
               reason="Opening question; there is no repository, so the interview is the only check.",
               evidence=judgements[0]["claims"][0]["evidence"] if judgements[0]["claims"] else [])
@@ -253,10 +293,13 @@ def build_backlog(judgements, reqs, store, code_indexes, model_items):
             b.add(**item)
         if not moments:  # no telling moment in the history: ask about one real commit instead
             _commit_question(b, j, store, priority=55 - 5 * n)
-        _decision_questions(b, j, priority=50 - 5 * n)
+        _decision_questions(b, j, store, priority=50 - 5 * n)
     for n, j in enumerate(judgements):
         _claim_questions(b, j, priority=45 - 5 * n)
     if len(with_repo) > 1:
+            gap = next((q for pattern, q in _GAPS if pattern.search(r["text"].split(":", 1)[0])), None)
+            ask = (gap % name) if gap else ("Which part of %s comes closest to this, and what would you add or change so "
+                                            "that it fully meets it?" % name)
         _opener(b, with_repo[1], store, code_indexes.get(with_repo[1]["repo"]), priority=30)
     _job_questions(b, judgements, reqs, store, priority=60)
     return b.items
