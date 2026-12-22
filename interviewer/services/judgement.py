@@ -367,6 +367,9 @@ def _build_flags(repo_name, build, store):
 # "instead of Redis", "no Redis"): such a mention is not a claim that the project uses it.
 _HEDGE = re.compile(r"\b(?:would|could|might|should|plan(?:ned)?|consider(?:ed)?|instead|rather|not|no|never|without|"
                     r"if|maybe|later|next|future)\b|n't\b", re.IGNORECASE)
+# After the mention, words that take it back: "the Redis layer never made it in", "Redis was only planned".
+_DENIAL = re.compile(r"\b(?:not|never|no longer|removed|dropped|only planned|mistake|wrong|overstat\w*|"
+                     r"(?:another|separate|different|private) (?:repo\w*|branch|project))\b|n't\b", re.IGNORECASE)
 _CASED = ("Express", "React", "Spring", "Flask")  # also ordinary English words: matched with their capital
 
 
@@ -379,7 +382,8 @@ def absent_tech(answer, j, store):
         flags = 0 if label in _CASED else re.IGNORECASE
         for m in re.finditer(r"(?<![\w.-])%s(?![\w-])" % re.escape(label), answer, flags):
             sentence = re.split(r"[.!?;:\n]", answer[:m.start()])[-1]
-            if _HEDGE.search(sentence):
+            rest = re.split(r"[.!?;\n]", answer[m.end():])[0]
+            if _HEDGE.search(sentence) or _DENIAL.search(rest):
                 continue
             if _search_code(j["repo"], j["index"], store, pattern) is None:
                 out.append(label)

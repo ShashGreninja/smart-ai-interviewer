@@ -52,6 +52,8 @@ def _bad(t):
         return False  # not knowing a job skill says nothing about who wrote the project
     if t["source"] != "model" and t["verdict"] != "no_answer":
         return False  # the rule-based fallback only means "could not judge"; it never counts against the candidate
+    if t["item"].get("conflict") and t["verdict"] != "wrong":
+        return False  # a weak explanation of a resume line says nothing about who wrote the code
     if not confident(t):
         return False  # the judge said it was close to guessing: not evidence against the candidate
     return (t["contradicts"] is not None or (t["verdict"] == "wrong" and t["matches_code"] == "no")

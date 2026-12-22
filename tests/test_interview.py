@@ -100,6 +100,30 @@ class Selection(unittest.TestCase):
         iv.turns[-1]["follow_up"] = "Why did you change sync_every_ from 1 to kDefaultSyncEvery?"
         self.assertNotEqual(self.ask(iv)["question"], iv.turns[-1]["follow_up"])
 
+    def test_contradicted_claim_is_asked_before_an_ai_only_interview_ends(self):
+        items = [item(1, "understanding", 1, "What does P do?", kind="opener"),
+                 item(2, "ownership", 2, "Commit abc removed `parse`. What did it do?", kind="history:removed"),
+                 item(3, "design_reasoning", 3, "Why batches of 500 rows?"),
+                 item(4, "job_fit", 3, "Pick one part that shows SQL. What did it cost?"),
+                 dict(item(5, "ownership", 2, "Your resume says Redis, but no code uses Redis. What explains the difference?",
+                           kind="claim"), conflict=True),
+                 item(6, "understanding", 2, "How does the loader report a bad row?", priority=99)]
+        iv = Interview(items, [], [], "ai_only")
+        asked = []
+        for credited in (1, 3, 3, 3):
+            asked.append(self.ask(iv)["id"]); answer(iv, "correct", credited)
+        self.assertEqual(sorted(asked), [1, 2, 3, 4])  # the history question comes first in ownership
+        self.assertEqual(self.ask(iv)["id"], 5); answer(iv, "correct", 1)
+        self.assertFalse(iv.conflict_pending())
+        self.assertIsNone(iv.suggest()[0])
+
+    def test_follow_up_keeps_the_job_fit_cap(self):
+        it = dict(item(1, "job_fit", 4, "What would you add to P for SQL?"), req=0, req_cap=1)
+        iv = Interview([it, item(2, "ownership", 2, "Who wrote P?")], [], [], "copilot")
+        iv.asked(it["question"]); answer(iv, "partial", 1)
+        iv.turns[-1]["follow_up"] = "Which table would hold the orders?"
+        self.assertEqual(iv._follow_up()["req_cap"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

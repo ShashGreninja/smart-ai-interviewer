@@ -67,6 +67,8 @@ class Backlog(object):
         item.setdefault("expect", None)
         item.setdefault("req", None)
         item.setdefault("claim", None)
+        item.setdefault("conflict", False)  # the resume and the repository disagree on this point
+        item.setdefault("follow", None)     # the follow-up to use when the judge gives none
         item["evidence"] = clean(item.get("evidence") or [])
         item["id"] = len(self.items) + 1
         self.items.append(item)
@@ -96,8 +98,11 @@ def _opener(b, j, store, code_index, priority):
 
 def _flag_questions(b, j, priority):
     hist = j["history"]
+    asked = set(_conflict(c, j)[0] for c in j["claims"] if c["status"] == "contradicted")
     for flag in j["flags"]:
         kind = flag["kind"]
+        if (kind == "short_history" and "duration" in asked) or (kind == "other_authors" and "solo" in asked):
+            continue  # the question on the contradicted claim asks the same thing
         if kind == "bulk_commit" and hist["largest"]:
             q = ("Most of %s arrived in one commit (%s). How did the code come together before that commit, "
                  "and why was it committed at once?" % (j["name"], hist["largest"]["sha"][:7]))
@@ -128,6 +133,38 @@ def _flag_questions(b, j, priority):
               repo=j["repo"], kind="flag:" + kind, priority=priority, question=q,
               reason="Probes a point the repository raised: %s" % _short(flag["text"], 150),
               evidence=flag["evidence"])
+
+
+def _conflict(claim, j):
+    """(kind, what the repository shows, question, follow-up) for a claim the repository contradicts."""
+    why, hist = claim["why"], j["history"]
+    fact = why.split(", but ", 1)[1].rstrip(".") if ", but " in why else why.rstrip(".")
+    if why.startswith("The claim says the candidate built it alone"):
+        return "solo", fact, "Which parts are yours?", "Which file is entirely your own work, and what does it do?"
+    if why.startswith("The claim gives about"):
+        if hist["first_date"] == hist["last_date"]:
+            fact = "all %d commits are from one day, %s" % (hist["commit_count"], hist["first_date"])
+        else:
+            fact = "the commits only run from %s to %s" % (hist["first_date"], hist["last_date"])
+        return ("duration", fact, "What explains the difference?",
+                "What existed before the first commit, and where was it kept?")
+    if why.startswith("No file on main"):
+        tech = why.rsplit(" uses ", 1)[1].rstrip(".")
+        return ("tech", "no code in the repository uses %s" % tech, "What explains the difference?",
+                "What should that resume line say instead, going by the code that is there?")
+    return "other", fact, "What explains the difference?", "What in the repository supports that line?"
+
+
+def _conflict_question(b, j, pos, c, priority):
+    """The resume and the repository disagree. The candidate is told what the repository shows and gets to explain."""
+    _kind, fact, ask, follow = _conflict(c, j)
+    b.add(area="ownership", level=2, project=j["name"], repo=j["repo"], kind="claim", claim=pos, priority=priority,
+          conflict=True, follow=follow, evidence=c["evidence"],
+          question="Your resume says \"%s\" about %s, but %s. %s" % (_short(c["claim"].rstrip(".")), j["name"], fact, ask),
+          reason="The resume and the repository disagree, so the candidate gets to explain. %s" % _short(c["why"], 110),
+          expect="Repository fact: %s A good answer explains the gap openly or corrects the resume line; admitting that "
+                 "the line is wrong, or that the work is somewhere else, is a good answer. Repeating the claim without "
+                 "explaining the gap is not." % c["why"])
 
 
 def _claim_questions(b, j, priority):
@@ -184,6 +221,13 @@ def _decision_name(decision, ev, repo, store):
 def _decision_questions(b, j, store, priority):
     for n, d in enumerate((j.get("summary") or {}).get("decisions", [])[:3]):
         ev = d["evidence"][0]
+        name = _decision_name(d["text"], ev, j["repo"], store)
+        if name:
+            q = ("Look at `%s` in %s of %s. Why did you build it this way and not another, and what does that cost?"
+                 % (name, ev["path"], j["name"]))
+        else:
+            q = ("In %s lines %d-%d of %s, why did you choose this approach, and what does it cost?"
+                 % (ev["path"], ev["start_line"], ev["end_line"], j["name"]))
         b.add(area="design_reasoning", level=3, project=j["name"], repo=j["repo"], kind="decision",
               priority=priority - n, chunks=[d["chunk"]], expect=d["text"],
               question=q,
@@ -220,13 +264,20 @@ def match_requirement(text, reqs):
             best, overlap = i, n
     return best
 
-        name = _decision_name(d["text"], ev, j["repo"], store)
-        if name:
-            q = ("Look at `%s` in %s of %s. Why did you build it this way and not another, and what does that cost?"
-                 % (name, ev["path"], j["name"]))
-        else:
-            q = ("In %s lines %d-%d of %s, why did you choose this approach, and what does it cost?"
-                 % (ev["path"], ev["start_line"], ev["end_line"], j["name"]))
+
+# A concrete question for a requirement the project hardly shows, by what the requirement is about (its
+# label, when it has one). The wording stays true when the project does have some of it.
+_GAPS = (
+    (re.compile(r"\b(databases?|sql|schemas?|data model\w*)\b", re.I),
+     "Which tables would you give %s if you designed its database today, and how would they connect?"),
+    (re.compile(r"\b(secur\w*|authenticat\w*)\b", re.I),
+     "What could a stranger misuse in %s, and what would you change to stop them?"),
+    (re.compile(r"\b(performan\w*|latency|scal(?:e|ing|ab\w*)|optimi[sz]\w*)\b", re.I),
+     "Which part of %s would get slow first, how would you measure it, and what would you change?"),
+    (re.compile(r"\b(tests?|tested|testing)\b", re.I),
+     "Which part of %s would you test first, what would that test check, and what would it miss?"),
+)
+
 
 def _job_questions(b, judgements, reqs, store, priority):
     musts = [(i, r) for i, r in enumerate(reqs) if r["priority"] == "must"] or list(enumerate(reqs))
@@ -247,6 +298,9 @@ def _job_questions(b, judgements, reqs, store, priority):
             target = best or (judgements[0] if judgements else None)
             name = target["name"] if target else "your main project"
             ev = [jd_ev] + ([target["history"]["evidence"]["last"]] if target and target["repo"] else [])
+            gap = next((q for pattern, q in _GAPS if pattern.search(r["text"].split(":", 1)[0])), None)
+            ask = (gap % name) if gap else ("Which part of %s comes closest to this, and what would you add or change so "
+                                            "that it fully meets it?" % name)
             b.add(area="job_fit", level=4, project=name, repo=target["repo"] if target else None, kind="job", req=i,
                   req_cap=max(best_score, 0) + 1, priority=priority - rank,
                   question="The job asks for: %s %s" % (req, ask),
@@ -264,24 +318,12 @@ def build_backlog(judgements, reqs, store, code_indexes, model_items):
         _opener(b, with_repo[0], store, code_indexes.get(with_repo[0]["repo"]), priority=100)
     elif judgements:
         b.add(area="understanding", level=1, project=judgements[0]["name"], repo=None, kind="opener", priority=100,
-# A concrete question for a requirement the project hardly shows, by what the requirement is about (its
-# label, when it has one). The wording stays true when the project does have some of it.
-_GAPS = (
-    (re.compile(r"\b(databases?|sql|schemas?|data model\w*)\b", re.I),
-     "Which tables would you give %s if you designed its database today, and how would they connect?"),
-    (re.compile(r"\b(secur\w*|authenticat\w*)\b", re.I),
-     "What could a stranger misuse in %s, and what would you change to stop them?"),
-    (re.compile(r"\b(performan\w*|latency|scal(?:e|ing|ab\w*)|optimi[sz]\w*)\b", re.I),
-     "Which part of %s would get slow first, how would you measure it, and what would you change?"),
-    (re.compile(r"\b(tests?|tested|testing)\b", re.I),
-     "Which part of %s would you test first, what would that test check, and what would it miss?"),
-)
-
-
               question="In a few sentences, what does %s do, and which part of it did you build?" % judgements[0]["name"],
               reason="Opening question; there is no repository, so the interview is the only check.",
               evidence=judgements[0]["claims"][0]["evidence"] if judgements[0]["claims"] else [])
     for n, j in enumerate(with_repo):
+        for k, (pos, c) in enumerate((pos, c) for pos, c in enumerate(j["claims"]) if c["status"] == "contradicted"):
+            _conflict_question(b, j, pos, c, priority=90 - 5 * n - k)  # the strongest evidence there is: asked first
         _flag_questions(b, j, priority=80 - 5 * n)
     for item in model_items:
         b.add(**item)
@@ -297,9 +339,6 @@ _GAPS = (
     for n, j in enumerate(judgements):
         _claim_questions(b, j, priority=45 - 5 * n)
     if len(with_repo) > 1:
-            gap = next((q for pattern, q in _GAPS if pattern.search(r["text"].split(":", 1)[0])), None)
-            ask = (gap % name) if gap else ("Which part of %s comes closest to this, and what would you add or change so "
-                                            "that it fully meets it?" % name)
         _opener(b, with_repo[1], store, code_indexes.get(with_repo[1]["repo"]), priority=30)
     _job_questions(b, judgements, reqs, store, priority=60)
     return b.items

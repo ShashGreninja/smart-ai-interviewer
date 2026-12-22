@@ -18,6 +18,8 @@ Everything here is rule-based and fast; no model call. The selection is determin
    has been asked, or after 10 questions.
 5. The first ownership question is a history question when there is one: it asks about
    code that was removed or fixed, which the final code alone cannot answer.
+6. When the repository contradicts a resume claim, the candidate is asked about it once every
+   area has a question, and an AI-only interview does not end before that: they get to explain.
 """
 
 import re
@@ -102,6 +104,8 @@ class Interview(object):
                 return False
         if self.history_pending():
             return False  # an author is credited only after a question the final code cannot answer
+        if self.conflict_pending() and len(self.turns) < QUESTION_LIMIT:
+            return False  # the candidate has not had the chance to explain what the repository contradicts
         if len(self.turns) < QUESTION_LIMIT and self.near_verdict():
             return False  # one more answer could settle a project
         return True
@@ -158,7 +162,8 @@ class Interview(object):
         return {"id": "f%d" % (len(self.turns) + 1), "root": root, "area": item["area"], "level": item["level"],
                 "project": item["project"], "repo": item.get("repo"), "kind": "follow_up",
                 "question": last["follow_up"], "chunks": item.get("chunks", []), "expect": item.get("expect"),
-                "req": item.get("req"), "claim": item.get("claim"), "evidence": item.get("evidence", []),
+                "req": item.get("req"), "req_cap": item.get("req_cap"), "claim": item.get("claim"),
+                "conflict": item.get("conflict", False), "evidence": item.get("evidence", []),
                 "diff": item.get("diff"),
                 "reason": "Follow-up: the answer in turn %d was %s, so the same point is asked more precisely."
                           % (last["turn"], last["verdict"].replace("_", " "))}
@@ -182,6 +187,7 @@ class Interview(object):
         uncovered = [a for a in AREAS if self.asked_in(a) == 0]
         blocking = self.blocking() if self.mode == "ai_only" else []
         near = self.near_verdict()
+        conflict = self.conflict_pending()
         best = None
         for item in left:
             area = item["area"]
@@ -190,7 +196,7 @@ class Interview(object):
                 continue  # the questions left go to areas without any answer yet
             target = self.target_level(area)
             key = (
-                0 if area in uncovered else (1 if area in blocking else (3 if self.settled(area) else 2)),
+                0 if area in uncovered else (1 if area in blocking or (conflict and item.get("conflict")) else (3 if self.settled(area) else 2)),
                 # a project one correct answer short of a verdict gets the next question in the area
                 0 if item["project"] in near else 1,
                 -need,
@@ -207,6 +213,10 @@ class Interview(object):
 
     def _history_first(self, item):
         return item["kind"].startswith("history:") and self.history_pending()
+
+    def conflict_pending(self):
+        """The repository contradicts a resume claim and the candidate has not been asked about any such claim."""
+        return any(i.get("conflict") for i in self.items) and not any(t["item"].get("conflict") for t in self.turns)
 
     def _history_ids(self):
         return set(i["id"] for i in self.items if i["kind"].startswith("history:"))

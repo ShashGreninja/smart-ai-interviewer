@@ -16,7 +16,7 @@ import re
 from .. import heuristics, prompts, retrieval
 from ..evidence import clean, normalize
 from ..llm import parse_json
-from .questions import one_line
+from .questions import PERSONAL, one_line
 
 VERDICTS = ("correct", "partial", "wrong", "vague", "off_topic")
 INJECTION = re.compile(
@@ -79,6 +79,19 @@ TEMPLATE = re.compile(
 def is_template(answer):
     """True when the answer is a placeholder or template, not something a candidate said."""
     return bool(TEMPLATE.search(answer or ""))
+
+
+# "I don't remember" is honest. It earns nothing, but it does not conflict with the code either.
+DONT_KNOW = re.compile(r"\b(?:do not|don'?t|can'?t|cannot)\s+(?:really\s+|quite\s+)?(?:know|remember|recall)\b|"
+                       r"\bno (?:idea|clue)\b|\bnot (?:really )?sure\b|\bi forgot\b", re.IGNORECASE)
+_YES_NO = re.compile(r"^(?:does|do|did|is|are|was|were|has|have|had|will|would|should)\b", re.IGNORECASE)
+_OPEN = re.compile(r"\b(?:how|why|what|which|where|when)\b", re.IGNORECASE)
+
+
+def yes_no(question):
+    """True for a follow-up a guess can answer: "Does it log an error, or skip the line silently?" lists
+    the possible answers. "Does it scale, and how do you know?" still asks for something."""
+    return bool(_YES_NO.match(question) and not _OPEN.search(question))
 
 
 def context_chunks(item, answer, code_index):
@@ -210,8 +223,8 @@ def judge(item, answer, turn, chunks, earlier, model_text, absent=(), others_wro
         confidence = None
     follow = data.get("follow_up")
     follow = one_line(follow, 250) if isinstance(follow, str) and follow.strip() else None
-    if follow and not follow.endswith("?"):
-        follow = None
+    if follow and (not follow.endswith("?") or yes_no(follow) or PERSONAL.search(follow)):
+        follow = None  # default_follow_up asks for one concrete detail instead
     if follow and item["project"].lower() not in follow.lower():
         # A candidate with two projects must know which one a follow-up is about; otherwise a
         # correct answer about the other project reads as one that contradicts this code.
@@ -222,12 +235,24 @@ def judge(item, answer, turn, chunks, earlier, model_text, absent=(), others_wro
     if chunks and credited:
         need = heuristics.value("specific_terms_min")
         grounded = len(specific) >= need
-        if not grounded and item["area"] != "job_fit":
+        if not grounded and item.get("conflict"):
+            credited = 1  # "three months was wrong, it was one week" answers the question without naming code
+            reason += " It names no code, so it does not count as proof of ownership."
+        elif not grounded and item["area"] != "job_fit":
             verdict, credited, confidence = "vague", 0, None  # a rule decided this, not the model
             reason = ("The answer uses no term specific to the code shown (beyond the question's own words), so no "
                       "level is credited. Model view: " + reason)
         elif not grounded:
             credited = min(credited, 2)  # job fit beyond level 2 must show it in the project's code
+    if verdict == "wrong" and not specific and len(words) <= heuristics.value("dont_know_max_words") \
+            and DONT_KNOW.search(answer):
+        verdict, matches, contradicts, confidence = "no_answer", "unclear", None, None
+        reason = "The candidate said they do not know or remember, which does not conflict with the code."
+    if item.get("conflict"):
+        # The question is about a resume line. An explanation the judge dislikes, or one that tells the
+        # dates a little differently than an earlier answer, is not a statement about the code; only the
+        # two checks below can show such an answer wrong.
+        matches, contradicts = "unclear" if matches == "no" else matches, None
     template = is_template(answer)
     if template:
         # Neither credit nor blame: a placeholder says nothing for or against authorship.
@@ -278,6 +303,8 @@ def default_follow_up(item, result):
     project = item["project"]
     code = [e["path"] for e in item.get("evidence") or [] if e.get("type") == "code" and not _DOC.search(e["path"])]
     weak = result["verdict"] in ("vague", "partial", "wrong", "off_topic", "no_answer")
+    if weak and item.get("follow"):
+        return item["follow"]  # written for this question
     area, level = item["area"], item["level"]
     if weak:
         if area == "ownership":

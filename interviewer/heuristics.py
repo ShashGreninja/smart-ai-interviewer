@@ -105,6 +105,13 @@ THRESHOLDS = {
                   "`input.placeholder` and `pattern.replace`, so it passed the specific-terms rule. Such text is "
                   "never credited, whatever the model says. Checked against 168 logged persona answers: none match.",
     },
+    "dont_know_max_words": {
+        "value": 14,
+        "measures": "Words in an answer that says \"I don't know\" or \"I don't remember\" and names nothing from the "
+                    "code, up to which it counts as no answer instead of a wrong one",
+        "source": "Design choice: an honest \"I don't remember\" does not conflict with the code, so it must not count as "
+                  "a conflict in a verdict. A longer answer says something besides that and is judged as usual.",
+    },
     "job_fit_level_cap": {
         "value": "relevance score + 1",
         "measures": "Highest job-fit level an answer can earn for a requirement, from how well the project shows it "
