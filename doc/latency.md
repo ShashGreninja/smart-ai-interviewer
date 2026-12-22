@@ -1,6 +1,6 @@
 # Latency and resources on the Kaggle T4
 
-Latest measurement: 2026-12-21, by `notebook/kaggle_check.ipynb`, run as a saved Kaggle version (Save & Run
+Latest full measurement: 2026-12-21, by `notebook/kaggle_check.ipynb`, run as a saved Kaggle version (Save & Run
 All) on code commit `45b65ee` (the research changes, see `doc/research_notes.md`). Accelerator: GPU T4 (one of
 the two T4s used), vLLM 0.35.0, torch 2.14.0+cu130, CUDA 13.0, model `Qwen/Qwen3-8B-AWQ` at revision
 `4da05a8edb55c6046cce958586c33b61da07bb79`, `gpu_memory_utilization` 0.62.
@@ -10,6 +10,23 @@ The whole check took 4,242 s. Of that, the pip install took about 270 s, the mod
 
 The placeholder fix that followed this run (`f6ed8bb`) adds no model call and only a regular expression on
 the answer, so these times still apply to it.
+
+## Submission notebook on the latest code
+
+2026-12-22: `notebook/interviewer.ipynb` at commit `5d1a174` (Kaggle Version 4, Save & Run All, GPU T4, same vLLM,
+torch and model as above). One run: candidate_01 with the kit's demo script, three placeholder answers. Exit code 0,
+"No problems found in the replies". Times are read from the notebook log, so they are rounded and include the
+harness's own work.
+
+| What | Time or use | Limit |
+|---|---|---|
+| `start` | about 125 s | 600 s |
+| slowest `record` | about 12.2 s | 20 s |
+| GPU memory | 9,267 MiB | 15,360 MiB |
+| whole notebook, with install and model load | 632 s | |
+
+This is one candidate, not the full check: the tables below, over all six candidates and the personas, are from
+`45b65ee` and were not repeated on this code. The changes since then add no model call to `start` or `record`.
 
 ## Runs
 
