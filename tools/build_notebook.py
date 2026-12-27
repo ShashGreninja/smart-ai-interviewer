@@ -18,6 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGE = "interviewer"
 OUT = os.path.join(ROOT, "notebook", "interviewer.ipynb")
 CODE_FOLDER = "interviewer_code"  # below the notebook's working folder
+CONSTRAINTS = "notebook/constraints.txt"  # the exact version of every package, embedded in the notebook
 
 # Pinned versions, checked on a Kaggle T4.
 VLLM_VERSION = "0.35.0"
@@ -64,7 +65,7 @@ candidate's own code and git history, and writes the report and the ranking.
 
 How the notebook runs:
 
-1. **Setup** installs the pinned vLLM and downloads the pinned model (`%s`, revision `%s`). This is the only
+1. **Setup** installs the pinned vLLM, with every package it needs at a fixed version, and downloads the pinned model (`%s`, revision `%s`). This is the only
    part that uses the network.
 2. **Starter kit** is found the same way as in the kit's example notebook: attach it as a Kaggle dataset.
 3. **Code** cells write the `interviewer` package to `./%s/`. Every file of the system is in this notebook.
@@ -86,10 +87,34 @@ MODEL_REVISION = "%s"
 INSTALL = """
 import subprocess, sys
 
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", "vllm==%s" % VLLM_VERSION], check=True)
+install = [sys.executable, "-m", "pip", "install", "-q", "vllm==%s" % VLLM_VERSION]
+if subprocess.run(install + ["-c", "constraints.txt"]).returncode:
+    # Another Python version, or a pinned file withdrawn from PyPI: vLLM itself stays pinned.
+    print("The pinned packages could not be installed; installing vLLM %s without the constraints." % VLLM_VERSION)
+    subprocess.run(install, check=True)
 import vllm, torch
 print("vllm", vllm.__version__, "| torch", torch.__version__, "| CUDA", torch.version.cuda)
 print("GPU:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none")
+
+# Every package vLLM pulls in, with the version in use, for the record.
+import importlib.metadata as md, re
+
+
+def closure(name, seen):
+    key = re.sub(r"[-_.]+", "-", name).lower()
+    if key in seen:
+        return seen
+    try:
+        seen[key] = md.version(name)
+    except md.PackageNotFoundError:
+        return seen
+    for dep in md.requires(name) or []:
+        if "extra ==" not in dep:
+            closure(re.match(r"[A-Za-z0-9._-]+", dep).group(0), seen)
+    return seen
+
+
+print("PACKAGES", " ".join("%s==%s" % kv for kv in sorted(closure("vllm", {}).items())))
 """
 
 KIT_MD = """
@@ -210,7 +235,7 @@ LAST = "run(Copilot())"
 
 
 def build():
-    cells = [md(INTRO), code(PINS), code(INSTALL), md(KIT_MD), code(KIT), md(CODE_MD), code(MKDIR)]
+    cells = [md(INTRO), code(PINS), code("%%writefile constraints.txt\n" + read(CONSTRAINTS)), code(INSTALL), md(KIT_MD), code(KIT), md(CODE_MD), code(MKDIR)]
     for path in package_files():
         body = read(path).rstrip("\n")
         if not body.strip():
@@ -234,7 +259,7 @@ def embedded(nb):
     out = {}
     for c in nb["cells"]:
         src = "".join(c["source"])
-        if c["cell_type"] == "code" and src.startswith("%%writefile "):
+        if c["cell_type"] == "code" and src.startswith("%%%%writefile %s/" % CODE_FOLDER):
             head, _, body = src.partition("\n")
             out[head.split(" ", 1)[1][len(CODE_FOLDER) + 1:]] = body + "\n"
     return out
