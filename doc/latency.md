@@ -27,22 +27,22 @@ version in `notebook/constraints.txt`. No time-limit violations, no late model c
 `start` now makes one more model call for a project that gets a timeline question, in the same batch as the others.
 `rank` and the reproducibility check were not repeated in this run.
 
-## Submission notebook, 22 December
+## Submission notebook, 27 December
 
-2026-12-22: `notebook/interviewer.ipynb` at commit `5d1a174` (Kaggle Version 4, Save & Run All, GPU T4, same vLLM,
-torch and model as above). One run: candidate_01 with the kit's demo script, three placeholder answers. Exit code 0,
-"No problems found in the replies". Times are read from the notebook log, so they are rounded and include the
-harness's own work.
+`notebook/interviewer.ipynb` as of commit `75d48d5` (Kaggle Version 5, Save & Run All, GPU T4, every package at the
+version in `notebook/constraints.txt`). One run: candidate_01 with the kit's demo script, three placeholder answers.
+Exit code 0, "No problems found in the replies". Times are read from the notebook log, so they are rounded and include
+the harness's own work.
 
-| What | Time or use | Limit |
-|---|---|---|
-| `start` | about 125 s | 600 s |
-| slowest `record` | about 12.2 s | 20 s |
-| GPU memory | 9,267 MiB | 15,360 MiB |
-| whole notebook, with install and model load | 632 s | |
+| What | Time or use | 22 December (Version 4, `5d1a174`) | Limit |
+|---|---|---|---|
+| `start` | about 135 s | about 125 s | 600 s |
+| slowest `record` | about 12.4 s | about 12.2 s | 20 s |
+| GPU memory | 9,267 MiB | 9,267 MiB | 15,360 MiB |
+| whole notebook, with install and model load | 643 s | 632 s | |
 
 This is one candidate, not the full check: the tables below, over all six candidates and the personas, are from
-`45b65ee` and were not repeated on this code. The changes between the two add no model call to `start` or `record`.
+`45b65ee` and were not repeated on this code.
 
 ## Runs
 
