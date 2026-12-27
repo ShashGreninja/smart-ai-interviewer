@@ -29,6 +29,13 @@ class Unreachable(Exception):
     """One request failed (timeout, connection error, server error): skip that repository."""
 
 
+def _repository(r):
+    return {"full_name": r["full_name"], "owner": r["owner"]["login"], "owner_type": r["owner"].get("type", "User"),
+            "url": r["html_url"], "description": (r.get("description") or "")[:200], "language": r.get("language"),
+            "stars": r.get("stargazers_count", 0), "pushed_at": r.get("pushed_at"), "fork": r.get("fork", False),
+            "created_at": r.get("created_at"), "topics": r.get("topics") or [], "default_branch": r.get("default_branch") or "main"}
+
+
 class GitHub(object):
     def __init__(self, token=None, opener=None, pause=SEARCH_PAUSE):
         self.token = token if token is not None else os.environ.get("GITHUB_TOKEN")
@@ -69,12 +76,18 @@ class GitHub(object):
         self._last_search = time.time()
         data = self.get("/search/repositories", {"q": query, "sort": "updated", "order": "desc",
                                                  "per_page": per_page}) or {}
-        return [{"full_name": r["full_name"], "owner": r["owner"]["login"], "owner_type": r["owner"].get("type", "User"),
-                 "url": r["html_url"],
-                 "description": (r.get("description") or "")[:200], "language": r.get("language"),
-                 "stars": r.get("stargazers_count", 0), "pushed_at": r.get("pushed_at"), "fork": r.get("fork", False),
-                 "topics": r.get("topics") or [], "default_branch": r.get("default_branch") or "main"}
-                for r in data.get("items", [])]
+        return [_repository(r) for r in data.get("items", [])]
+
+    def user_repositories(self, login, per_page=30):
+        """The public repositories an account owns, the most recently pushed first."""
+        data = self.get("/users/%s/repos" % urllib.parse.quote(login),
+                        {"type": "owner", "sort": "pushed", "per_page": per_page}) or []
+        return [_repository(r) for r in data]
+
+    def patch(self, full_name, sha):
+        """{path: patch text} of one commit."""
+        data = self.get("/repos/%s/commits/%s" % (full_name, sha)) or {}
+        return dict((f["filename"], f.get("patch") or "") for f in data.get("files") or [])
 
     def commits(self, full_name, per_page=100):
         data = self.get("/repos/%s/commits" % full_name, {"per_page": per_page}) or []

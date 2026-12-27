@@ -16,7 +16,8 @@ from build_notebook import ROOT, code, md, read  # noqa: E402
 
 OUT = os.path.join(ROOT, "notebook", "bonus_sourcing.ipynb")
 FOLDER = "sourcing_code"
-FILES = ["interviewer/services/__init__.py", "interviewer/services/jd.py", "interviewer/bonus/__init__.py",
+FILES = ["interviewer/heuristics.py", "interviewer/gitrepo.py", "interviewer/services/__init__.py",
+         "interviewer/services/jd.py", "interviewer/services/history.py", "interviewer/bonus/__init__.py",
          "interviewer/bonus/jd_check.py", "interviewer/bonus/github.py", "interviewer/bonus/verify.py"]
 PACKAGE_INIT = '"""Only the parts of the interviewer the sourcing pipeline uses: the job description parser."""'
 
@@ -27,9 +28,11 @@ INTRO = """
    one is split into must-have and nice-to-have requirements. A requirement is concrete when it names something
    a public repository can show: a language, tool, technique or a number.
 2. **Search** public GitHub repositories that match the must-haves (GitHub REST search API).
-3. **Verify** each person from their repository's public history: share of commits by their own account,
-   history length, days with commits, test files, and which requirement terms the code shows. Every link in the
-   table opens the evidence on GitHub.
+3. **Verify** each person from the public history of up to three of their repositories: share of commits by their
+   own account, history length, days with commits, test files, and which requirement terms the code shows. Every
+   link in the table opens the evidence on GitHub.
+4. **Prepare the interview**: each person comes with a first question about a change they made themselves, which
+   their final code does not answer.
 
 The result is a shortlist to invite to an interview, never a decision about anyone. Only public data is read;
 no e-mail addresses are kept. An optional `GITHUB_TOKEN` (Kaggle secret or environment variable) raises the rate
@@ -90,7 +93,7 @@ display(Markdown(markdown(source(VAGUE_JD, GitHub()))))
 
 RUN2 = """
 gh = GitHub()
-result = source(JD, gh, max_candidates=6)
+result = source(JD, gh)
 display(Markdown(markdown(result)))
 print("%d GitHub request(s); %s left this hour" % (gh.calls, gh.remaining))
 """

@@ -1,6 +1,6 @@
 """Find and verify public candidates for a job description (the bonus pipeline).
 
-    python tools/source_candidates.py path/to/job_description.md [--max 8] [--json out.json]
+    python tools/source_candidates.py path/to/job_description.md [--max 5] [--json out.json]
 
 Uses the public GitHub REST API. Set GITHUB_TOKEN in the environment for a higher rate limit;
 without it the run stays inside the unauthenticated quota. Prints a markdown table.
@@ -20,7 +20,7 @@ from interviewer.bonus.verify import markdown, source  # noqa: E402
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("job_description")
-    ap.add_argument("--max", type=int, default=None, help="candidates to verify (default 8)")
+    ap.add_argument("--max", type=int, default=None, help="candidates to verify (default 5)")
     ap.add_argument("--json", help="also write the full result here")
     args = ap.parse_args()
     with open(args.job_description, encoding="utf-8") as f:

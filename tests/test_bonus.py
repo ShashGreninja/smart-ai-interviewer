@@ -96,6 +96,7 @@ class Sourcing(unittest.TestCase):
                 "pushed_at": "2026-10-01T00:00:00Z", "fork": False, "topics": ["csv"], "default_branch": "main"}
         commits = [commit("c%d" % i, "2026-09-%02dT10:00:00Z" % d, "dev1") for i, d in enumerate((20, 12, 8, 4, 1))]
         routes = [("/search/repositories", {"items": [repo]}),
+                  ("/repos/dev1/csv-tool/commits/c", {"files": []}),
                   ("/repos/dev1/csv-tool/commits", commits),
                   ("/repos/dev1/csv-tool/git/trees/main", {"tree": [{"path": "clean.py", "type": "blob"},
                                                                     {"path": "tests/test_clean.py", "type": "blob"},
@@ -114,6 +115,53 @@ class Sourcing(unittest.TestCase):
         self.assertNotIn("hidden@example.com", json.dumps(out))
         self.assertTrue(all("Authorization" not in r.headers for r in seen))  # no token given, none sent
         self.assertIn("| 1 | [dev1]", verify.markdown(out))
+
+    def test_more_repositories_are_checked_and_a_question_is_prepared(self):
+        def repo(name, language="Python", fork=False):
+            return {"full_name": "dev1/" + name, "owner": {"login": "dev1"}, "html_url": "https://github.com/dev1/" + name,
+                    "description": "", "language": language, "fork": fork, "default_branch": "main"}
+        days = ["2026-09-%02dT10:00:00Z" % d for d in (20, 12, 8, 4, 1)]
+        good = [commit("c%d" % i, d, "dev1") for i, d in enumerate(days)]
+        good[1]["commit"]["message"] = "Fix slow | import `x`"
+        tests = {"tree": [{"path": "tests/test_a.py", "type": "blob"}]}
+        patch = {"files": [{"filename": "load.py", "patch": "@@ -1,2 +1 @@\n-def read_all(path):\n-    pass\n+ROWS = 5"}]}
+        routes = [("/search/repositories", {"items": [repo("tiny")]}),
+                  ("/users/dev1/repos", [repo("tiny"), repo("big"), repo("copy", fork=True), repo("site", "HTML"),
+                                         repo("mid"), repo("extra")]),
+                  ("/repos/dev1/tiny/commits", good[:1]),
+                  ("/repos/dev1/big/commits/c1", patch),
+                  ("/repos/dev1/big/commits", good), ("/repos/dev1/big/git", tests),
+                  ("/repos/dev1/mid/commits", good[:3])]
+        seen = []
+        out = verify.source(CONCRETE, GitHub(token="", opener=fake_opener(routes, seen), pause=0))
+        c = out["candidates"][0]
+        self.assertEqual(sorted(p["full_name"] for p in c["projects"]), ["dev1/big", "dev1/mid", "dev1/tiny"])
+        self.assertEqual(c["repository"], "https://github.com/dev1/big")  # the strongest, not the one the search found
+        self.assertIn("took `read_all` out of load.py", c["question"]["question"])
+        self.assertTrue(c["question"]["url"].endswith("/dev1/big/commit/c1"))
+        self.assertIn("first question to ask", verify.markdown(out))
+        self.assertLessEqual(len(seen) - 1, 9)  # reads for one person, without the search
+
+    def test_a_long_history_is_not_called_short_because_only_100_commits_were_read(self):
+        class Fake(object):
+            def commits(self, name):
+                return [{"sha": "a%d" % i, "date": "2026-10-0%dT10:00:00Z" % (1 + i % 4), "subject": "x", "login": "dev1"}
+                        for i in range(100)]
+
+            def tree(self, name, branch):
+                return []
+        repo = {"full_name": "dev1/busy", "owner": "dev1", "url": "u", "default_branch": "main", "language": "Python",
+                "description": "", "topics": [], "created_at": "2025-10-01T00:00:00Z"}
+        span = verify.verify_repo(Fake(), repo, jd_check.check(CONCRETE))["checks"]["span_days"]
+        self.assertEqual((span["value"], span["ok"]), (368, True))
+
+    def test_a_release_note_is_not_a_fix_to_ask_about(self):
+        for subject in ("release: 1.25.0 - fixes and materialized views", "v2.0.1 fix crash", "Bump deps to fix build"):
+            self.assertIsNotNone(verify._DULL.search(subject), subject)
+        self.assertIsNone(verify._DULL.search("Fix the crash on an empty file"))
+
+    def test_text_from_repositories_cannot_break_the_table(self):
+        self.assertEqual(verify._said("Fix a | b `c` <img>"), "Fix a / b 'c' (img)")
 
     def test_rate_limit_stops_cleanly(self):
         def opener(req, timeout=None):
