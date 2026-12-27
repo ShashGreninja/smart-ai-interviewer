@@ -8,8 +8,10 @@ a false accusation of a genuine author costs more than a missed cheater.
                 conflicts with the code or with another answer, and answered at least
                 one question about the history correctly (author_min_history_answers):
                 the final code alone cannot answer it, so reading or prompting an AI on
-                the code is not enough. A project whose history has nothing to ask about
-                stays Inconclusive
+                the code is not enough. A project whose history has no removed part or
+                fix to ask about stays Inconclusive. Its candidate is asked for the order
+                of the changes (timeline), which is reported for the interviewer to weigh
+                but never decides: a persona that saw only the final code got it right once
   Not Author    the repository raised ownership doubts (flags or contradicted claims)
                 AND the candidate failed to explain the code in enough turns
                 (not_author_min_bad_turns) AND at least one answer stated something the
@@ -38,13 +40,17 @@ def _good(t, sure=True):
     """A correct explanation of the code at level 2+. sure=False also takes answers the judge was unsure
     about: those never make Author, but they still stand in the way of Not Author."""
     return (t["verdict"] == "correct" and t["credited"] >= 2 and t.get("matches_code") != "no"
+            and not (sure and t["item"].get("timeline"))  # an order is no explanation of the code
             and t.get("grounded") is not False and (confident(t) or not sure))
 
 
 def _history_turn(t):
-    """A question about the history (or its follow-up): the final code alone cannot answer it."""
-    item = t["item"]
-    return item.get("kind", "").startswith("history:") or bool(item.get("diff"))
+    """A question about the history: the final code alone cannot answer it.
+
+    Its follow-ups do not count. The model words them, so they can ask for something the final code shows or
+    hand over part of the old line. In the persona rounds they decided four Author verdicts, two for authors
+    and two for people who had only seen the final code."""
+    return t["item"].get("kind", "").startswith("history:")
 
 
 def _bad(t):
@@ -52,6 +58,8 @@ def _bad(t):
         return False  # not knowing a job skill says nothing about who wrote the project
     if t["source"] != "model" and t["verdict"] != "no_answer":
         return False  # the rule-based fallback only means "could not judge"; it never counts against the candidate
+    if t.get("grounded") is False and t["verdict"] != "wrong":
+        return False  # the model credited it; only the specific-terms rule held the credit back
     if t["item"].get("conflict") and t["verdict"] != "wrong":
         return False  # a weak explanation of a resume line says nothing about who wrote the code
     if not confident(t):
@@ -91,6 +99,13 @@ def project_verdict(j, turns):
                                  else ("no history question answered correctly" if j.get("history_questions")
                                        else "the history has no moment to ask about"), j["name"]))
     history_ok = len(history_good) >= heuristics.value("author_min_history_answers")
+    # The order of the changes is reported, but it can be worked out from the final code, so it proves nothing alone.
+    ordered = [t for t in on if t["item"].get("timeline") and t["verdict"] == "correct"]
+    asked_order = [t for t in on if t["item"].get("timeline")]
+    if asked_order:
+        used.append(heuristics.entry("timeline_max_swaps", asked_order[-1]["reason"],
+                                     "the order of the changes was recalled, which supports authorship but does not prove it" if ordered
+                                     else "the order was not recalled, which counts against nobody", j["name"]))
     owner_good = [t for t in good if t["item"]["area"] == "ownership"]
     if doubts:
         used.append(heuristics.entry("author_min_ownership_answers_if_doubts", len(owner_good),
@@ -113,6 +128,12 @@ def project_verdict(j, turns):
         why = "not discussed in the interview"
     elif conflict:
         why = "answers conflict with the code or with each other, but not enough for a verdict"
+    elif len(good) >= need_good and not history_ok and asked_order and not ordered:
+        why = ("%d answer(s) explained the final code correctly, but the order of the changes was not recalled, and "
+               "answers about the final code alone could come from reading it" % len(good))
+    elif len(good) >= need_good and not history_ok and ordered:
+        why = ("%d answer(s) explained the final code correctly and the order of the changes was recalled, which points "
+               "to the author; but an order can be worked out from the code, so it is not proof" % len(good))
     elif len(good) >= need_good and not history_ok and not j.get("history_questions"):
         why = ("%d answer(s) explained the final code correctly, but its history has no change to ask about, and "
                "answers about the final code alone could come from reading it" % len(good))
@@ -201,7 +222,7 @@ def build(judgements, turns, reqs, store):
     downgraded = sum(1 for t in turns if t.get("grounded") is False)
     if turns:
         used.append(heuristics.entry("specific_terms_min", downgraded,
-                                     "answers that named nothing specific to the code were not credited",
+                                     "answers that named nothing specific to the code got part credit at most and count for no verdict",
                                      "number of such answers"))
     templates = sum(1 for t in turns if t.get("template"))
     if templates:

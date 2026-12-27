@@ -115,6 +115,8 @@ class Selection(unittest.TestCase):
         self.assertEqual(sorted(asked), [1, 2, 3, 4])  # the history question comes first in ownership
         self.assertEqual(self.ask(iv)["id"], 5); answer(iv, "correct", 1)
         self.assertFalse(iv.conflict_pending())
+        # only the opening question touched how the code works, so that is asked before the interview ends
+        self.assertEqual(self.ask(iv)["id"], 6); answer(iv, "correct", 2)
         self.assertIsNone(iv.suggest()[0])
 
     def test_follow_up_keeps_the_job_fit_cap(self):

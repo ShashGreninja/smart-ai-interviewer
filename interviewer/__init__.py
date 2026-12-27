@@ -29,8 +29,9 @@ from .services.judgement import judge_project
 # record() has 20 s. The judging call must be done this many seconds after record() begins; past
 # it the rule-based judgement is used. The rest covers retrieval, the repository checks and the
 # evidence: well under a second normally, but a machine short of memory was measured taking 6 s.
-# The slowest judging call measured on the T4 took 8 s.
-RECORD_MODEL_UNTIL = 13
+# The slowest answer measured on the T4 took 12.2 s in all, and one hit the earlier limit of 13 s and
+# was judged by the rules only; 15 leaves 5 s spare.
+RECORD_MODEL_UNTIL = 15
 
 # start() has 600 s. Both batched model calls must be done by this many seconds after start()
 # begins; a batch still running then is dropped for the rule-based fallbacks. The time left over
@@ -74,7 +75,10 @@ class Copilot(object):
         self.interview = interview.Interview(items, self.judgements, self.requirements, mode)
         print("[interview] %d question(s) prepared (%d from the model)" % (len(items), len(self.model_questions)),
               file=sys.stderr)
-        return brief_service.build_brief(parsed, self.judgements, self.requirements, skills, self.store)
+        # The question on the sharpest doubt: a contradicted claim, else a flag, else the history.
+        checks = [i for i in items if i["kind"] not in ("opener", "job", "model")]
+        first = max(checks, key=lambda i: (i["conflict"], i["priority"], -i["id"]))["question"] if checks else None
+        return brief_service.build_brief(parsed, self.judgements, self.requirements, skills, self.store, first)
 
     def _model_pass(self):
         """Two batched model calls: (A) project summaries + claim checks, (B) relevance.
@@ -115,6 +119,14 @@ class Copilot(object):
             req, allowed = questions.request(j, self.code_indexes[j["repo"]])
             requests.append(req)
             slots.append(("questions", j, allowed))
+        # A project whose history has nothing removed or fixed to ask about gets a timeline question,
+        # unless the model can answer it from the final code: then so could anyone who asks one.
+        for j in with_repo:
+            j["moments"] = history.moments(j, self.store)
+            j["timeline"] = None if j["moments"] else history.timeline(j, self.store)
+            if j["timeline"]:
+                requests.append(history.timeline_request(j, j["timeline"], self.code_indexes[j["repo"]]))
+                slots.append(("timeline", j, None))
         left = max(1.0, self._model_until - time.time())
         outputs = backend.generate(requests, deadline=left) if requests else []
         self.model_questions = []
@@ -124,6 +136,10 @@ class Copilot(object):
                 j["relevance_scores"] = scores
                 j["relevance"] = relevance.overall(scores, reqs)
                 j["relevance_text"] = relevance.describe(scores, reqs, j["relevance"])
+            elif kind == "timeline":
+                j["timeline"]["tried"] = bool(text)
+                if history.model_can_order(text, j["timeline"]):
+                    j["timeline"] = None
             else:
                 self.model_questions += questions.parse(text, j, allowed, self.code_indexes[j["repo"]], self.store)
         for j in self.judgements:
@@ -156,6 +172,10 @@ class Copilot(object):
         turn = len(iv.turns) + 1
         self.store.add_answer(turn, candidate_answer)
         code_index = self.code_indexes.get(item.get("repo"))
+        if item.get("timeline"):  # counted against the history, no model
+            result = followup.judge_timeline(item, candidate_answer)
+            return self._recorded(item, result, turn, candidate_answer,
+                                  followup.evidence(item, result, turn, candidate_answer, self.store, code_index))
         chunks = followup.context_chunks(item, candidate_answer, code_index)
         project = next((j for j in self.judgements if j["name"] == item["project"]), None)
         if item["area"] == "ownership" and project is not None and project["repo"]:
@@ -181,7 +201,10 @@ class Copilot(object):
         result["follow_up"] = result["follow_up"] or followup.default_follow_up(item, result)
         ev = followup.evidence(item, result, turn, candidate_answer, self.store, code_index)
         ev = clean(ev + [self.store.commit(project["repo"], sha) for _p, _n, shas in others for sha in shas[:1]])
-        iv.turns.append(dict(result, turn=turn, item=item, question=item["question"], answer=candidate_answer,
+        return self._recorded(item, result, turn, candidate_answer, ev)
+
+    def _recorded(self, item, result, turn, candidate_answer, ev):
+        self.interview.turns.append(dict(result, turn=turn, item=item, question=item["question"], answer=candidate_answer,
                              evidence=ev))
         feedback = {"assessment": followup.assessment(item, result, turn), "follow_up": result["follow_up"]}
         if ev:

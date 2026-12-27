@@ -70,6 +70,16 @@ class ReportRules(unittest.TestCase):
         hist["item"]["kind"] = "history:removed"
         self.assertEqual(report.project_verdict(j, final_code_only + [hist])[0], "Author")
 
+    def test_a_follow_up_to_a_history_question_does_not_prove_the_history(self):
+        j = dict(judgement(), history_questions=1)
+        missed = turn(1, "partial", 1, area="ownership")
+        missed["item"]["kind"] = "history:changed"
+        follow = turn(2, "correct", 2, area="ownership")
+        follow["item"].update(kind="follow_up", diff="- old line\n+ new line")
+        v = report.project_verdict(j, [missed, follow, turn(3, "correct", 3)])
+        self.assertEqual(v[0], "Inconclusive")
+        self.assertIn("history", v[3])
+
     def test_ownership_doubt_must_be_answered_for_author(self):
         j = dict(judgement(flags=["bulk_commit"]), history_questions=1)
         code_only = [turn(1, "correct", 2), history_turn(2, 3, area="understanding")]

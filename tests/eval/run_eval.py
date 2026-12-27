@@ -137,6 +137,8 @@ class Knowledge(object):
 
     def history(self, name, question, budget=3500):
         repo = self.repos[name]["path"]
+        if "in the order you made them" in question:  # a timeline question: the whole story, oldest first
+            return "Oldest first:\n" + git(repo, "log", "main", "--reverse", "--date=short", "--format=%ad: %s")[:6000]
         log = git(repo, "log", "main", "--date=short", "--format=%h %ad %an: %s", "--shortstat")
         log = re.sub(r"\n\s*\n", "\n", log)[:2500]
         shown = ""

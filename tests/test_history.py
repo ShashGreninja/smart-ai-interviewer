@@ -83,6 +83,55 @@ class HistoryTest(unittest.TestCase):
         self.assertTrue(changed)
         self.assertFalse(any("25" in m["new"] for m in changed))  # "10" is still readable in the comment
 
+    def told(self, comment):
+        _write(self.repo, "app.py", comment + "LIMIT = 10\n\ndef run(rows):\n"
+                                    "    return [r for r in rows if len(r) <= LIMIT]\n")
+        _git(self.repo, "commit", "-q", "-am", "Comment", date="2025-01-08T10:00:00")
+        j, store = self.project()
+        return "helper" not in [m.get("name") for m in history.moments(j, store)]
+
+    def test_a_removed_part_the_code_still_tells_about_is_skipped(self):
+        self.assertTrue(self.told("# The first version had a helper() here that only gave x back.\n"))
+
+    def test_a_comment_that_is_not_about_the_past_gives_nothing_away(self):
+        self.assertFalse(self.told("# Keeps the short rows.\n"))
+        self.assertFalse(self.told("# The first version was slower.\n"))
+
+    def test_parts_of_a_file_that_was_split_up_are_not_asked_about(self):
+        _write(self.repo, "core.py", "def execute(rows):\n    return rows\n")
+        _git(self.repo, "rm", "-q", "app.py")
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "Make it a package", date="2025-01-09T10:00:00")
+        j, store = self.project()
+        self.assertEqual([m for m in history.moments(j, store) if m["kind"] == "removed"], [])
+
+    def test_a_part_replaced_on_the_spot_is_not_asked_about(self):
+        base = "LIMIT = 10\n\n%sdef run(rows):\n    return [r for r in rows if len(r) <= LIMIT]\n"
+        _write(self.repo, "app.py", base % "def read_json(x):\n    return x\n\n")
+        _git(self.repo, "commit", "-q", "-am", "Read", date="2025-01-10T10:00:00")
+        _write(self.repo, "app.py", base % "def read_note(x):\n    return dict(x)\n\n")
+        _git(self.repo, "commit", "-q", "-am", "Check what is read", date="2025-01-11T10:00:00")
+        j, store = self.project()
+        self.assertEqual([m["name"] for m in history.moments(j, store) if m["kind"] == "removed"], ["helper"])
+
+    def test_code_that_only_moved_is_not_asked_about(self):
+        base = "LIMIT = 10\n\n%sdef run(rows):\n    return [r for r in rows if len(r) <= LIMIT]\n"
+        body = "    return a.x < b.x + b.w and a.y < b.y + b.h\n"
+        _write(self.repo, "app.py", base % ("def hit(a, b):\n" + body + "\n"))
+        _git(self.repo, "commit", "-q", "-am", "Collisions", date="2025-01-10T10:00:00")
+        _write(self.repo, "app.py", base % "")
+        _write(self.repo, "collide.py", "def overlap(a, b):\n" + body)
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "Score", date="2025-01-11T10:00:00")
+        j, store = self.project()
+        self.assertEqual([m["name"] for m in history.moments(j, store) if m["kind"] == "removed"], ["helper"])
+
+    def test_the_reason_can_be_told_without_naming_the_part(self):
+        passage = [history._words("The first version kept one big list and wrote it again for every note. One line per note")]
+        self.assertTrue(history._subject_told(passage, "store notes as one line each instead of one big list"))
+        self.assertFalse(history._subject_told(passage, "validate the request body"))
+        self.assertFalse(history._subject_told(passage, "big list"))  # too few words to tell
+
     def test_a_change_to_message_text_is_asked_about_last(self):
         _write(self.repo, "app.py", "LIMIT = 10\n\ndef run(rows):\n    print('kept 5 rows')\n"
                                     "    return [r for r in rows if len(r) <= LIMIT]\n")

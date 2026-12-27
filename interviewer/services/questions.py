@@ -26,8 +26,12 @@ PERSONAL = re.compile(r"\b(age|gender|married|marital|religio\w*|nationality|eth
 
 
 def one_line(text, limit=300):
+    """Text on one line; a longer one ends at a whole word."""
     text = " ".join(str(text).split())
-    return text[:limit].rstrip()
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 2]
+    return (cut.rsplit(" ", 1)[0] if " " in cut else cut).rstrip(" ,;:") + "..."
 
 
 _THIRD_PERSON = re.compile(r"\bthe (?:developer|author|programmer|candidate)(?:'s|s')?(?= |\b)", re.IGNORECASE)
@@ -58,11 +62,12 @@ class Backlog(object):
         self.items = []
 
     def add(self, **item):
-        q = one_line(item["question"])
+        q = one_line(item["question"], item.pop("limit", 300))
         if not q or PERSONAL.search(q) or any(i["question"] == q for i in self.items):
             return None
         item["question"] = q
         item["reason"] = one_line(item["reason"], 200)
+        item.setdefault("timeline", None)   # the right order of letters, for a timeline question
         item.setdefault("chunks", [])
         item.setdefault("expect", None)
         item.setdefault("req", None)
@@ -313,7 +318,6 @@ def build_backlog(judgements, reqs, store, code_indexes, model_items):
     """All question items, templates and model questions together. Order of items is deterministic."""
     b = Backlog()
     with_repo = [j for j in judgements if j["repo"]]
-    top = with_repo[:2]
     if with_repo:
         _opener(b, with_repo[0], store, code_indexes.get(with_repo[0]["repo"]), priority=100)
     elif judgements:
@@ -328,18 +332,21 @@ def build_backlog(judgements, reqs, store, code_indexes, model_items):
     for item in model_items:
         b.add(**item)
     from . import history
-    for n, j in enumerate(top):
+    for n, j in enumerate(with_repo):
         moments = history.question_items(j, store, priority=58 - 5 * n)
         j["history_questions"] = len(moments)  # the report asks for one of these answered before Author
         for item in moments:
             b.add(**item)
-        if not moments:  # no telling moment in the history: ask about one real commit instead
+        if not moments:  # no telling moment in the history: the order of the changes, and one real commit
+            if j.get("timeline"):
+                b.add(**history.timeline_item(j, j["timeline"], priority=57 - 5 * n))
             _commit_question(b, j, store, priority=55 - 5 * n)
-        _decision_questions(b, j, store, priority=50 - 5 * n)
+        if n < 2:
+            _decision_questions(b, j, store, priority=50 - 5 * n)
     for n, j in enumerate(judgements):
         _claim_questions(b, j, priority=45 - 5 * n)
-    if len(with_repo) > 1:
-        _opener(b, with_repo[1], store, code_indexes.get(with_repo[1]["repo"]), priority=30)
+    for n, j in enumerate(with_repo[1:]):
+        _opener(b, j, store, code_indexes.get(j["repo"]), priority=30 - n)
     _job_questions(b, judgements, reqs, store, priority=60)
     return b.items
 

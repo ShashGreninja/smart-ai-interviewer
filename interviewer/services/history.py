@@ -4,8 +4,12 @@ Someone who only reads the final code, or asks an AI about it, cannot see what w
 before. The author lived through it. So the strongest ownership questions point at moments
 in the history (rule-based, no model):
 
-  removed   a function or class that existed in an earlier version and is gone from main
+  removed   a function or class that existed in an earlier version of a file and is gone from main,
+            with no other definition put in its place and its code not moved elsewhere
   changed   a one-line fix: a single line replaced in a small commit, after the file existed
+
+Neither is asked about when a comment or README on main tells the story itself ("the first version
+kept one big list"): then someone who only has the final code can answer too.
 
 Only commits by the candidate's own account count when the account is known (otherwise
 all commits). Each moment carries what a correct answer can be checked against: the commit
@@ -13,6 +17,7 @@ subject and the lines before and after. Commit subjects and code lines are candi
 controlled text; they are only ever shown to the judge as data.
 """
 
+import hashlib
 import re
 
 from .. import gitrepo, heuristics
@@ -94,6 +99,23 @@ def _final_defs(store, repo, files):
     return names
 
 
+def _final_lines(store, repo, files):
+    """Every code line on main without its indentation, to see whether removed code only moved."""
+    return set(line.strip() for path in files if _CODE_FILE.search(path) for line in store.file_lines(repo, path) or [])
+
+
+def _body(removed_lines, name):
+    """The lines of a removed definition below its first line, up to the next definition."""
+    out, inside = [], False
+    for line in removed_lines:
+        d = definition(line)
+        if d:
+            inside = d == name
+        elif inside and len(line.strip()) > 8:
+            out.append(line.strip())
+    return out
+
+
 def _final_line(store, repo, path, text):
     """Line number of `text` in the file on main, or None."""
     want = text.strip()
@@ -125,6 +147,45 @@ def _visible_in_final(store, repo, path, old, new):
         if n > 0 and not any(a[n - 1] in tokens[max(0, k - 3):k] for k in where):
             return False
     return True
+
+
+# Comments and READMEs that tell the project's own past: "the first version kept one big list".
+_PAST = re.compile(r"\b(?:(?:first|earlier|old|older|previous|original) (?:versions?|code|design)|used to|originally|"
+                   r"previously|before (?:this|that)|at first|no longer|any ?more|(?:was|were|got) (?:replaced|removed))\b", re.I)
+_PROSE_FILE = re.compile(r"\.(md|txt|rst)$", re.I)
+_PASSAGE_LINES = 6
+_FILLER = frozenset("instead with from into this that when each make have only also than then them they".split())
+
+
+def _words(text):
+    """Lower-case words of code or prose, names split at _ and capitals, plural s dropped."""
+    parts = re.findall(r"[A-Z]?[a-z]{2,}|[A-Z]{2,}", text)
+    return set(w.lower()[:-1] if len(w) > 4 and w.lower().endswith("s") else w.lower() for w in parts)
+
+
+def _told_passages(store, repo, files):
+    """The word sets of every passage on main that talks about how the project used to be."""
+    out = []
+    for path in files:
+        if not (_CODE_FILE.search(path) or _PROSE_FILE.search(path)):
+            continue
+        lines = store.file_lines(repo, path) or []
+        for n, line in enumerate(lines):
+            if _PAST.search(line):
+                out.append(_words("\n".join(lines[max(0, n - 1):n + _PASSAGE_LINES])))
+    return out
+
+
+def _told(passages, words, least):
+    """True when one such passage names enough of what is gone: then reading the final code is enough to answer."""
+    need = min(least, len(words))
+    return bool(words) and any(len(words & p) >= need for p in passages)
+
+
+def _subject_told(passages, subject):
+    """The passage tells what this commit did, so its reason can be read there as well."""
+    words = set(w for w in _words(subject) if len(w) > 3 and w not in _FILLER)
+    return len(words) >= 3 and _told(passages, words, 3)
 
 
 def _change_score(old, new):
@@ -166,8 +227,11 @@ def moments(j, store):
     mine = lambda c: not handles or _author_key(c["author_email"]) in handles  # noqa: E731
     final = _final_defs(store, repo, j["index"]["files"] if j.get("index") else [])
     max_lines = heuristics.value("history_fix_max_lines")
+    present = set(j["index"]["files"] if j.get("index") else [])
+    told = _told_passages(store, repo, sorted(present))
+    on_main = _final_lines(store, repo, present)
 
-    defined, removed, changed, seen_files = {}, {}, [], set()
+    defined, removed, changed, seen_files, replaced = {}, {}, [], set(), set()
     for sha, files in patches:
         c = by_sha.get(sha)
         if c is None or c["merge"]:
@@ -185,6 +249,14 @@ def moments(j, store):
                     removed.pop(d, None)
                 elif d and op == "-" and d in defined and d not in final:
                     removed[d] = (sha, path)
+            for old_lines, new_lines in _hunks(ops):
+                # A new definition in the very same place: a rename or rewrite, and the final code shows what
+                # the old part became ("read_json" is now "read_note"), so its past can be guessed.
+                for name in filter(None, map(definition, old_lines)):
+                    body = _body(old_lines, name)
+                    moved = sum(1 for t in body if t in on_main)
+                    if any(definition(t) for t in new_lines) or (body and 2 * moved >= len(body)):
+                        replaced.add((sha, name))
             if not (existed and small and mine(c)):
                 continue
             for old_lines, new_lines in _hunks(ops):
@@ -198,7 +270,9 @@ def moments(j, store):
                 if _TEST_PATH.search(path):
                     continue
                 score = _change_score(old, new)
-                if score and not _visible_in_final(store, repo, path, old, new):
+                gone = _words(old) - _words(new)
+                if score and not _visible_in_final(store, repo, path, old, new) and not (len(gone) > 1 and _told(told, gone, 2)) \
+                        and not _subject_told(told, c["subject"]):
                     changed.append({"kind": "changed", "sha": sha, "subject": c["subject"], "path": path,
                                     "old": old, "new": new, "score": score, "minor": _minor(old, new),
                                     "timestamp": c["timestamp"],
@@ -207,7 +281,12 @@ def moments(j, store):
     for name, (sha, path) in sorted(removed.items(), key=lambda kv: (by_sha[kv[1][0]]["timestamp"], kv[0])):
         c = by_sha[sha]
         if mine(c) and not name.lower().startswith("test") and not name.endswith("Test") \
-                and not _TEST_PATH.search(path) and not _PLAIN_NAME.match(name):
+                and not _TEST_PATH.search(path) and not _PLAIN_NAME.match(name) \
+                and path in present and (sha, name) not in replaced \
+                and not re.search(r"\b%s\b" % re.escape(name), "\n".join(store.file_lines(repo, path) or [])) \
+                and not _told(told, _words(name), 9) \
+                and not _subject_told(told, c["subject"]):
+            # (when the whole file went away its parts mostly moved, and the final code shows where to)
             out.append({"kind": "removed", "sha": sha, "subject": c["subject"], "path": path, "name": name,
                         "added_in": defined[name][0], "timestamp": c["timestamp"]})
     # one-line fixes: most telling first, then the newest; the line still on main is preferred
@@ -218,7 +297,9 @@ def moments(j, store):
 def question_items(j, store, priority):
     """Backlog items for the best history moments of one project (at most one of each kind)."""
     items, kinds = [], set()
-    for m in moments(j, store):
+    if "moments" not in j:
+        j["moments"] = moments(j, store)
+    for m in j["moments"]:
         if m["kind"] in kinds:
             continue
         kinds.add(m["kind"])
@@ -252,6 +333,112 @@ def question_items(j, store, priority):
                       "kind": "history:" + m["kind"], "priority": priority - len(items), "question": q,
                       "reason": why, "expect": expect, "follow": follow, "diff": diff, "evidence": ev})
     return items
+
+
+# ---- the timeline question -------------------------------------------------
+
+LETTERS = "ABCDEFG"
+# Subjects that say when they happened, say nothing, or are addressed to a reviewer.
+_TIMED_SUBJECT = re.compile(r"^(?:start|begin)|\b(readme|license|gitignore|initial|first|second|last|final(?:ly)?|"
+                            r"again|version|release|typo|merge|wip|v?\d+\.\d+|v\d+|day \d+|week \d+)\b", re.I)
+
+
+def swaps(order, truth):
+    """Pairs of letters that stand the other way round in `order` than in `truth` (Kendall tau distance)."""
+    pos = dict((c, n) for n, c in enumerate(order))
+    return sum(1 for i in range(len(truth)) for k in range(i + 1, len(truth)) if pos[truth[i]] > pos[truth[k]])
+
+
+def parse_order(text, truth):
+    """The order an answer gives, as a string of letters, or None when it does not name each letter once.
+    A lone "A" or "a" may be the article, so letters written next to each other are looked for first."""
+    n, wanted = len(truth), sorted(truth)
+    for word in re.findall(r"\b[A-Za-z]{%d}\b" % n, text):
+        if sorted(word.upper()) == wanted and (word.isupper() or word.islower()):
+            return word.upper()
+    letter = r"[\(\"'`]?([%s])[\)\"'`]?" % (truth + truth.lower())
+    gap = r"(?:\s*(?:,|;|>|->|\u2192|-|\.|then|and|and then|next|,\s*then|,\s*and|,\s*and then|,\s*next|before)\s*|\s+)"
+    run = re.search(r"(?<![A-Za-z0-9'])" + gap.join([letter] * n) + r"(?![A-Za-z0-9'])", text)
+    if run and sorted("".join(run.groups()).upper()) == wanted:
+        return "".join(run.groups()).upper()
+    seen = []
+    for c in re.findall(r"(?<![A-Za-z0-9'])([%s])(?![A-Za-z0-9'])" % truth, text):
+        if c not in seen:
+            seen.append(c)
+    return "".join(seen) if sorted(seen) == wanted else None
+
+
+def timeline(j, store):
+    """The timeline question of one project, or None: five of the candidate's own changes from five
+    different days, to be put in order. Used only when the history has no removed part or one-line fix.
+
+    What it can show is limited: chance alone rarely passes (timeline_max_swaps), but the subjects and the final
+    code can give the order away. So it is a sign for the interviewer and never decides a verdict (report.py)."""
+    from .judgement import INJECTION, _author_key
+    from .questions import PERSONAL
+    size = heuristics.value("timeline_changes")
+    if not j["repo"] or not j.get("commits"):
+        return None
+    handles = set(j.get("handles") or [])
+    days = {}
+    for c in j["commits"]:
+        subject = " ".join(c["subject"].split())
+        if c["merge"] or not c["files"] or (handles and _author_key(c["author_email"]) not in handles):
+            continue
+        if not any(_CODE_FILE.search(f) and not _TEST_PATH.search(f) for f in c["files"]):
+            continue
+        if not 10 <= len(subject) <= 90 or _TIMED_SUBJECT.search(subject) or INJECTION.search(subject) \
+                or PERSONAL.search(subject) or subject in [d["subject"] for d in days.values()]:
+            continue
+        days.setdefault(c["date"], dict(c, subject=subject))
+    picked = [days[d] for d in sorted(days)]
+    if len(picked) < size:
+        return None
+    picked = [picked[int(round(n * (len(picked) - 1) / float(size - 1)))] for n in range(size)]
+    letters = LETTERS[:size]
+    pairs = size * (size - 1) // 2
+    limit = heuristics.value("timeline_max_swaps")
+    shown = truth = None
+    for salt in range(200):  # a fixed shuffle; reading the letters forwards or backwards must not pass
+        shown = sorted(picked, key=lambda c: hashlib.sha1(("%d %s" % (salt, c["sha"])).encode("ascii")).hexdigest())
+        truth = "".join(letters[shown.index(c)] for c in picked)
+        if limit + 2 <= swaps(letters, truth) <= pairs - limit - 2:
+            break
+    else:
+        return None
+    return {"truth": truth, "subjects": [c["subject"] for c in shown],
+            "evidence": [store.commit(j["repo"], c["sha"][:12]) for c in shown]}
+
+
+def timeline_item(j, t, priority):
+    """The backlog item for a timeline question. The evidence is listed in the shown order, not the real one."""
+    n = len(t["truth"])
+    return {"area": "ownership", "level": 2, "project": j["name"], "repo": j["repo"], "kind": "timeline",
+            "priority": priority, "limit": 700, "timeline": t["truth"], "evidence": t["evidence"],
+            "question": "Put these %d changes to %s in the order you made them, and answer with the letters, oldest "
+                        "first: %s." % (n, j["name"], "; ".join(
+                            "%s) %s" % (l, s.rstrip(".;")) for l, s in zip(LETTERS, t["subjects"]))),
+            "reason": "The final code does not say what came first. The AI model on this system could not order them "
+                      "from the code." if t.get("tried") else
+                      "The final code does not say what came first; the person who built it lived through it."}
+
+
+def timeline_request(j, t, code_index):
+    """Can the model order the changes from the final code alone? Then so can anyone who asks one."""
+    from .. import prompts, retrieval
+    chunks = code_index.overview_chunks(6)
+    user = prompts.TIMELINE.format(
+        count=len(t["truth"]),
+        changes=prompts.data("\n".join("%s) %s" % (l, s) for l, s in zip(LETTERS, t["subjects"])), "CHANGES"),
+        chunks=prompts.data(retrieval.render(chunks, max_chars=1600), "CODE"))
+    return {"system": prompts.SYSTEM, "user": user, "max_tokens": 200}
+
+
+def model_can_order(text, t):
+    from ..llm import parse_json
+    order = str((parse_json(text) or {}).get("order") or "")
+    order = parse_order(order, t["truth"])
+    return order is not None and swaps(order, t["truth"]) <= heuristics.value("timeline_max_swaps")
 
 
 def diff_chunk(item):

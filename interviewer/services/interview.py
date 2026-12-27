@@ -20,6 +20,11 @@ Everything here is rule-based and fast; no model call. The selection is determin
    code that was removed or fixed, which the final code alone cannot answer.
 6. When the repository contradicts a resume claim, the candidate is asked about it once every
    area has a question, and an AI-only interview does not end before that: they get to explain.
+7. Questions are not left unused while something is open (open_points): a project whose code nobody asked
+   about, a history or timeline question still unasked, a failed build, an ownership doubt, fewer than min_must_haves_asked must-have requirements, or an
+   understanding of the code that only the opening question has touched. These come before a second
+   question on a covered area, and near the end a follow-up gives way to an area or project with no
+   question at all.
 """
 
 import re
@@ -79,6 +84,8 @@ class Interview(object):
             if t["item"]["area"] != area or t.get("injection"):
                 continue
             judged = t.get("source") == "model" or t["verdict"] == "no_answer"
+            if t.get("grounded") is False:
+                continue  # right in plain words: the specific-terms rule held the level back, not the candidate
             if judged and confident(t) and t["credited"] < t["item"]["level"]:
                 hi = min(hi, t["item"]["level"] - 1)
         return lo, max(lo, hi)
@@ -106,9 +113,55 @@ class Interview(object):
             return False  # an author is credited only after a question the final code cannot answer
         if self.conflict_pending() and len(self.turns) < QUESTION_LIMIT:
             return False  # the candidate has not had the chance to explain what the repository contradicts
-        if len(self.turns) < QUESTION_LIMIT and self.near_verdict():
-            return False  # one more answer could settle a project
+        if len(self.turns) < QUESTION_LIMIT and (self.near_verdict() or self.open_points()):
+            return False  # one more answer could settle a project, or something was never asked
         return True
+
+    # ---- what is still open ------------------------------------------------
+    def _left(self):
+        """Prepared items not asked yet, without those that say the same as a question already asked."""
+        asked = [t["question"] for t in self.turns]
+        return [i for i in self.items if i["id"] not in self.used
+                and not any(_similar(i["question"], q) >= 0.6 for q in asked)]
+
+    def undiscussed(self):
+        """Projects with a repository and a prepared question whose code no question has been about yet
+        (putting changes in order says nothing about how the code works)."""
+        seen = set(t["item"]["project"] for t in self.turns if not t["item"].get("timeline"))
+        return set(i["project"] for i in self._left() if i.get("repo") and i["project"] not in seen)
+
+    def open_points(self):
+        """{item id: rank} of the prepared questions that something open still waits for, 0 first:
+        0 the history (or timeline) question of a project that had none, 1 a failed build or run,
+        2 a project whose code was not discussed (3 when only its opening question is left), 4 an ownership
+        doubt, 5 a must-have requirement, 6 how the code works, when only the opening question asked about that."""
+        out = {}
+        left, seen = self._left(), self.undiscussed()
+        past = set(t["item"]["project"] for t in self.turns if _on_history(t["item"]))
+        broken = set(t["item"]["project"] for t in self.turns if t["item"].get("kind") in BROKEN)
+        doubted = set(t["item"]["project"] for t in self.turns
+                      if t["item"].get("conflict") or t["item"].get("kind", "").startswith("flag:"))
+        musts = set(t["item"].get("req") for t in self.turns if t["item"].get("req") is not None)
+        want_musts = len(musts) < heuristics.value("min_must_haves_asked")
+        only_opened = all(t["item"].get("kind") == "opener" or t["item"]["level"] < 2
+                          for t in self.turns if t["item"]["area"] == "understanding")
+        for i in left:
+            if not i.get("repo"):
+                continue
+            kind, project = i["kind"], i["project"]
+            if _on_history(i) and project not in past:
+                out[i["id"]] = 0
+            elif kind in BROKEN and project not in broken:
+                out[i["id"]] = 1
+            elif project in seen and i["area"] != "job_fit":
+                out[i["id"]] = 3 if kind == "opener" else 2
+            elif kind.startswith("flag:") and i["area"] == "ownership" and project not in doubted:
+                out[i["id"]] = 4
+            elif kind == "job" and want_musts and i.get("req") not in musts:
+                out[i["id"]] = 5
+            elif i["area"] == "understanding" and only_opened and i["level"] >= 2:
+                out[i["id"]] = 6
+        return out
 
     # ---- suggest ---------------------------------------------------------
     def suggest(self):
@@ -157,14 +210,15 @@ class Interview(object):
             return None
         if gives_away_history(item, last["follow_up"]):
             return None  # it would tell the candidate what the history question asks them to recall
-        if len(self.turns) >= QUESTION_LIMIT - 1 and any(self.asked_in(a) == 0 for a in AREAS):
-            return None  # the last question is kept for an area that has none yet
+        waiting = sum(1 for a in AREAS if self.asked_in(a) == 0) + len(self.undiscussed())
+        if waiting and QUESTION_LIMIT - len(self.turns) <= waiting:
+            return None  # the last questions are kept for areas and projects that have none yet
         return {"id": "f%d" % (len(self.turns) + 1), "root": root, "area": item["area"], "level": item["level"],
                 "project": item["project"], "repo": item.get("repo"), "kind": "follow_up",
                 "question": last["follow_up"], "chunks": item.get("chunks", []), "expect": item.get("expect"),
                 "req": item.get("req"), "req_cap": item.get("req_cap"), "claim": item.get("claim"),
                 "conflict": item.get("conflict", False), "evidence": item.get("evidence", []),
-                "diff": item.get("diff"),
+                "diff": item.get("diff"), "timeline": item.get("timeline"),
                 "reason": "Follow-up: the answer in turn %d was %s, so the same point is asked more precisely."
                           % (last["turn"], last["verdict"].replace("_", " "))}
 
@@ -173,10 +227,7 @@ class Interview(object):
         return [a for a in AREAS if self.asked_in(a) == 1 and self.best_level(a) == 0]
 
     def _next_item(self):
-        asked = [t["question"] for t in self.turns]
-        # never the same question twice, even when two prepared questions word it differently
-        left = [i for i in self.items if i["id"] not in self.used
-                and not any(_similar(i["question"], q) >= 0.6 for q in asked)]
+        left = self._left()  # never the same question twice, even when two prepared ones word it differently
         if not left:
             return None
         if not self.turns:
@@ -188,6 +239,7 @@ class Interview(object):
         blocking = self.blocking() if self.mode == "ai_only" else []
         near = self.near_verdict()
         conflict = self.conflict_pending()
+        open_points = self.open_points()
         best = None
         for item in left:
             area = item["area"]
@@ -196,9 +248,13 @@ class Interview(object):
                 continue  # the questions left go to areas without any answer yet
             target = self.target_level(area)
             key = (
-                0 if area in uncovered else (1 if area in blocking or (conflict and item.get("conflict")) else (3 if self.settled(area) else 2)),
+                0 if area in uncovered else (
+                    1 if area in blocking or (conflict and item.get("conflict")) else (
+                        2 if item["id"] in open_points or (item["project"] in near and not self.settled(area)) else (
+                            4 if self.settled(area) else 3))),
                 # a project one correct answer short of a verdict gets the next question in the area
                 0 if item["project"] in near else 1,
+                open_points.get(item["id"], 9) if area not in uncovered else 0,
                 -need,
                 # ownership asks about the history first: the final code alone cannot answer it
                 0 if self._history_first(item) else 1,
@@ -249,11 +305,11 @@ class Interview(object):
                 continue
             left = [i for i in self.items if i["project"] == project and i["id"] not in self.used
                     and not any(_similar(i["question"], q) >= 0.6 for q in asked)]
-            history = [i for i in self.items if i["project"] == project and i["kind"].startswith("history:")]
-            if not history:
-                continue  # without a history question, more answers about the final code could come from reading it
-            if not any(_history_turn(t) for t in good):
-                left = [i for i in left if i["kind"].startswith("history:")]
+            if any(i["project"] == project and i["kind"].startswith("history:") for i in self.items):
+                if not any(_history_turn(t) for t in good):
+                    left = [i for i in left if i["kind"].startswith("history:")]
+            else:
+                continue  # without the history, more answers about the final code could come from reading it
             if left:
                 out.add(project)
         return out
@@ -319,6 +375,14 @@ class Interview(object):
                 "claim": None,
                 "priority": 0, "evidence": [e for e in ev if e],
                 "reason": "The interviewer's own question, classified as %s at level %d." % (area, level)}
+
+
+BROKEN = ("flag:build_failed", "flag:run_failed")
+
+
+def _on_history(item):
+    """The final code alone cannot answer it: a removed part, a one-line fix, or the order of the changes."""
+    return item.get("kind", "").startswith("history:") or bool(item.get("diff")) or bool(item.get("timeline"))
 
 
 def gives_away_history(item, follow_up):
