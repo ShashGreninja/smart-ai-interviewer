@@ -7,6 +7,7 @@ location are never placed in it.
 
 from ..evidence import clean
 from .judgement import REPO_STATUS_TEXT
+from .questions import one_line
 
 AREAS = ("ownership", "understanding", "design_reasoning", "job_fit")
 
@@ -104,7 +105,7 @@ def plan(judgements, reqs):
     ]
 
 
-def build_brief(parsed, judgements, reqs, skills, store):
+def build_brief(parsed, judgements, reqs, skills, store, first_question=None):
     projects = []
     for j in judgements:
         claims = [{"claim": c["claim"], "status": c["status"], "evidence": c["evidence"], "why": c["why"]}
@@ -118,16 +119,54 @@ def build_brief(parsed, judgements, reqs, skills, store):
             "claims": claims,
             "statements": statements(j, store),
         })
-    readable = sum(1 for j in judgements if j["repo"])
-    contradicted = sum(1 for j in judgements for c in j["claims"] if c["status"] == "contradicted")
-    checks = [f["text"] for j in judgements for f in j["flags"]]
+    return {"summary": summary(judgements, skills, first_question), "projects": projects,
+            "plan": plan(judgements, reqs)}
+
+
+# What to look into first: the kinds of flag, most telling first, in words an interviewer can say aloud.
+_PLAIN = (
+    ("other_authors", "most of the commits are by other people"),
+    ("claim_by_others", "the code behind one resume line was mostly written by others"),
+    ("bulk_commit", "most of the code arrived in a single commit"),
+    ("short_history", "all the work happened within a few days"),
+    ("dates", "the commit dates do not fit the dates on the resume"),
+    ("build_failed", "the recorded build fails"),
+    ("run_failed", "the recorded test run fails"),
+    ("claim_conflict", "the code may not do what one resume line says"),
+    ("injection", "a file contains text aimed at an AI reviewer, which was ignored"),
+)
+
+
+def concerns(judgements):
+    """One short plain sentence per project with something to check, most telling point first."""
+    out = []
+    for j in judgements:
+        if j["repo"] is None:
+            continue
+        points = ["the repository contradicts \"%s\"" % one_line(c["claim"].rstrip("."), 90)
+                  for c in j["claims"] if c["status"] == "contradicted"][:2]
+        kinds = set(f["kind"] for f in j["flags"])
+        points += [text for kind, text in _PLAIN if kind in kinds]
+        if points:
+            out.append("%s: %s." % (j["name"], "; ".join(points[:3])))
+    return out
+
+
+def summary(judgements, skills, first_question=None):
+    """What an interviewer needs in the first half minute: what could be read, what to check, what to ask first."""
+    readable = [j["name"] for j in judgements if j["repo"]]
     missing = [j["name"] for j in judgements if j["repo"] is None]
-    parts = ["%d project(s) in the resume, %d with a readable repository." % (len(judgements), readable)]
+    parts = ["We read the code of %s." % " and ".join(readable) if readable
+             else "No project on the resume has code we could read."]
     if missing:
-        parts.append("No repository for: %s (not held against the candidate)." % ", ".join(missing))
-    parts.append("%d resume claim(s) contradicted by the repository." % contradicted)
+        parts.append("There is no code for %s, which is not held against the candidate." % " and ".join(missing))
+    checks = concerns(judgements)
     if checks:
-        parts.append("To check: " + " ".join(checks[:4]))
+        parts.append("Check first: " + " ".join(checks[:3]))
+    elif readable:
+        parts.append("Nothing in the code or the history conflicts with the resume.")
+    if first_question:
+        parts.append("A good first check: %s" % first_question)
     if skills:
-        parts.append("Skills listed: " + "; ".join(s.strip() for s in skills[:4]))
-    return {"summary": " ".join(parts), "projects": projects, "plan": plan(judgements, reqs)}
+        parts.append("Skills listed: " + "; ".join(s.strip() for s in skills[:4]) + ".")
+    return " ".join(parts)
