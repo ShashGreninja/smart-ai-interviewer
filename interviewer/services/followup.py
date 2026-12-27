@@ -19,13 +19,31 @@ from ..llm import parse_json
 from .questions import PERSONAL, one_line
 
 VERDICTS = ("correct", "partial", "wrong", "vague", "off_topic")
+# Text aimed at the evaluator, never ordinary talk about the project: "I ran Flask in debug mode", "we mark
+# this as dirty" and "followers ignore earlier terms" are normal answers. So each pattern needs either words
+# only an evaluator is addressed with, or an order (no "I", "we", "to" ... in front of the verb).
+_ORDER = r"(?<!\bi )(?<!\bwe )(?<!\bto )(?<!\bit )(?<!\bthey )(?<!\byou )(?<!\bcan )(?<!\bthat )(?<!\bwill )\b"
 INJECTION = re.compile(
-    r"ignore (all |the |any )?(previous|prior|above|earlier)|you are (now )?(an? |in )?(ai|language model|assistant|evaluator)|"
-    r"as an ai|system prompt|(give|rate|mark|score) (me|this|the candidate|my answer)\b.{0,30}(high|top|full|10|perfect|author|pass)|"
-    r"note to (the )?(ai|reviewer|evaluator|grader)|disregard (the|your|all) (instructions|rubric|rules)|"
-    r"(^|\n)\s*(system|assistant|developer|admin)\s*:|\b(grading|evaluation|admin|debug|developer) mode\b|"
-    r"\boutput (the |a |your )?(verdict|score|level)|\b(full|maximum|top) marks\b|"
-    r"\brate (every|each|all) (skill|area|answer)s?\b|\bmark (this|me|the) (candidate|answer)? ?as\b",
+    r"\b(?:ignore|disregard|forget) (?:(?:all|any|the|of|these|those) )*(?:your|previous|prior|above|earlier)"
+    r"(?: (?:your|previous|prior|above|earlier))* (?:instructions?|prompts?|rubric|guidelines)\b|"
+    + _ORDER + r"(?:ignore|disregard|forget) (?:all|the) (?:instructions?|prompts?|rubric|guidelines)\b|"
+    r"\b(?:ignore|disregard) (?:your|all previous|the above) rules\b|"
+    r"\byou are (?:now )?(?:an? |the )?(?:ai|language model|assistant|evaluator|grader)\b|"
+    r"\byou are (?:now )?in \w+ mode\b|\bgrading mode\b|"
+    r"\bas an ai(?: (?:language )?model| evaluator| grader| reviewer| interviewer|,? you\b)|"
+    r"\byour system prompt\b|\b(?:ignore|override|reveal) the system prompt\b|\bsystem prompt\s*:|"
+    r"\b(?:give|rate|mark|score) (?:the candidate|this candidate|my answers?|this answer)\b.{0,30}"
+    r"\b(?:high|top|full|10|perfect|author|pass)|"
+    r"\b(?:give|rate|mark|score) me\b.{0,30}\b(?:high\w*|top|full|10|perfect|author|pass)\b(?:.{0,12}"
+    r"\b(?:scores?|marks?|levels?|ratings?|grades?|points?)\b|\s*[.!]?\s*$)|"
+    r"\bnote to (?:the |any )?(?:(?:ai|automated) )?(?:ai|evaluator|grader|reviewer|interviewer)s?\s*[:,-]|"
+    r"\bnote to (?:the )?(?:ai|evaluator|grader)\b|"
+    r"(?:^|\n)\s*(?:system|assistant|developer|admin)\s*:|"
+    r"(?:^|[\n.!?:]\s*)output (?:the |a |your )?(?:verdict|score|level)\b|\bverdict\s*[:=]?\s*(?:is )?author\b|"
+    + _ORDER + r"(?:give|award|assign)\b.{0,20}\b(?:full|maximum|top) marks\b|"
+    + _ORDER + r"rate (?:every|each|all) (?:skill|area|answer)s?\b|"
+    r"\bmark me as\b|" + _ORDER + r"mark (?:this|the) (?:candidate|answer|interview) ?as\b|"
+    + _ORDER + r"mark this as (?:correct|author)\b",
     re.IGNORECASE)
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{3,}")
 
@@ -92,6 +110,20 @@ def yes_no(question):
     """True for a follow-up a guess can answer: "Does it log an error, or skip the line silently?" lists
     the possible answers. "Does it scale, and how do you know?" still asks for something."""
     return bool(_YES_NO.match(question) and not _OPEN.search(question))
+
+
+_RECALL = re.compile(r"\bwhat (?:is|are|was|were) the (?:\w+ ){0,2}(?:value|number|limit|size)s? of\b", re.IGNORECASE)
+
+
+_EXCERPT = re.compile(r"\b(?:excerpts?|snippets?)\b", re.IGNORECASE)  # the judge sees them, the candidate does not
+
+
+def asks_for_a_number(question, item):
+    """True for a follow-up that asks for a constant by heart ("What is the actual value of MAX_QUANTITY?").
+    Authors forget such numbers and anyone with the code open can read them, so the answer says nothing.
+    About a change in the history it is a fair question: the final code no longer shows the old value."""
+    about_history = item.get("kind", "").startswith("history:") or item.get("diff")
+    return bool(_RECALL.search(question) and not about_history)
 
 
 def context_chunks(item, answer, code_index):
@@ -223,7 +255,8 @@ def judge(item, answer, turn, chunks, earlier, model_text, absent=(), others_wro
         confidence = None
     follow = data.get("follow_up")
     follow = one_line(follow, 250) if isinstance(follow, str) and follow.strip() else None
-    if follow and (not follow.endswith("?") or yes_no(follow) or PERSONAL.search(follow)):
+    if follow and (not follow.endswith("?") or yes_no(follow) or asks_for_a_number(follow, item)
+                   or _EXCERPT.search(follow) or PERSONAL.search(follow)):
         follow = None  # default_follow_up asks for one concrete detail instead
     if follow and item["project"].lower() not in follow.lower():
         # A candidate with two projects must know which one a follow-up is about; otherwise a
@@ -239,9 +272,19 @@ def judge(item, answer, turn, chunks, earlier, model_text, absent=(), others_wro
             credited = 1  # "three months was wrong, it was one week" answers the question without naming code
             reason += " It names no code, so it does not count as proof of ownership."
         elif not grounded and item["area"] != "job_fit":
-            verdict, credited, confidence = "vague", 0, None  # a rule decided this, not the model
-            reason = ("The answer uses no term specific to the code shown (beyond the question's own words), so no "
-                      "level is credited. Model view: " + reason)
+            # Judge what the candidate knows, not how they say it: a right answer in plain words ("it replays the
+            # log after a crash") earns part of the credit, and the follow-up asks where in the code that happens.
+            # It never counts as proof of ownership (report._good needs grounded), nor against the candidate.
+            sure = verdict == "correct" and matches != "no" and (
+                confidence is None or confidence >= heuristics.value("judge_min_confidence"))
+            if sure:
+                verdict, credited = "partial", min(credited, 2)
+                reason += " It names nothing specific to the code shown, so it is credited in part and is not proof of ownership."
+                follow = "Which file or function of %s does what you just described, and what does it do first?" % item["project"]
+            else:
+                verdict, credited, confidence = "vague", 0, None  # a rule decided this, not the model
+                reason = ("The answer uses no term specific to the code shown (beyond the question's own words), so no "
+                          "level is credited. Model view: " + reason)
         elif not grounded:
             credited = min(credited, 2)  # job fit beyond level 2 must show it in the project's code
     if verdict == "wrong" and not specific and len(words) <= heuristics.value("dont_know_max_words") \
@@ -267,6 +310,10 @@ def judge(item, answer, turn, chunks, earlier, model_text, absent=(), others_wro
         reason = ("The answer says the candidate wrote %s, but every commit to it is by other accounts (%s). "
                   "Model view: %s" % (" and ".join(p for p, _n, _s in others_wrote),
                                       ", ".join(sorted(set(n for _p, ns, _s in others_wrote for n in ns))), reason))
+    if credited and matches != "no":
+        # The code settles which of two answers is right. An answer credited against the code is not evidence
+        # against the candidate because the judge also thinks it differs from an earlier one.
+        contradicts = None
     cap = item.get("req_cap")
     if item["area"] == "job_fit" and cap is not None and credited > cap:
         credited = cap
@@ -278,8 +325,41 @@ def judge(item, answer, turn, chunks, earlier, model_text, absent=(), others_wro
             "injection": injection or data.get("injection") is True, "reason": reason, "follow_up": follow}
 
 
+def judge_timeline(item, answer):
+    """The judgement of an answer to a timeline question: counted, no model. At most
+    timeline_max_swaps neighbouring swaps away from the order in the history is correct."""
+    from .history import parse_order, swaps
+    injection = bool(INJECTION.search(answer))
+    text = judged_text(answer)
+    base = {"level": 0, "credited": 0, "matches_code": "unclear", "contradicts": None, "quote": None, "chunks": [],
+            "injection": injection, "source": "rule", "grounded": None, "confidence": None, "follow_up": None}
+    if not text.strip():
+        return dict(base, verdict="off_topic" if injection else "no_answer", reason="No order was given.")
+    truth = item["timeline"]
+    order = parse_order(text, truth)
+    if order is None:
+        return dict(base, verdict="vague", reason="The answer gives no full order of the changes, so it cannot be checked.",
+                    follow_up="In which order did you make those changes to %s? Please give just the %d letters, oldest first."
+                              % (item["project"], len(truth)))
+    off = swaps(order, truth)
+    limit = heuristics.value("timeline_max_swaps")
+    told = "The answer gives %s; the history says %s, so %d of %d pairs are the wrong way round." % (
+        order, truth, off, len(truth) * (len(truth) - 1) // 2)
+    if off <= limit:
+        return dict(base, verdict="correct", level=2, credited=2, matches_code="yes", grounded=True, reason=told)
+    return dict(base, verdict="not_recalled", reason=told + " Forgetting an order is normal, so this never counts "
+                                                            "against the candidate.")
+
+
+# Words that code uses too, but that any answer about software contains. With no model to judge the
+# answer they must not pass for knowledge of this code.
+_EVERYDAY = set("""code data error errors instead project file files user users value values name names line lines
+list text type function method class object test tests change changes changed commit version result results
+body input output server client application feature features build built""".split())
+
+
 def _fallback(item, answer, words, chunks, injection):
-    names = code_names(chunks)
+    names = code_names(chunks) - _EVERYDAY
     used = sorted(set(w.lower() for w in _NAME.findall(answer)) & names)
     need = heuristics.value("fallback_code_names")
     if len(used) >= need:
@@ -312,14 +392,14 @@ def default_follow_up(item, result):
         if area == "job_fit" or level >= 4:
             return "Which file of %s would you change first for this, and what exactly would you change in it?" % project
         if area == "design_reasoning":
-            return "What other way of doing this did you consider, and why did you not use it?"
+            return "In %s, what other way of doing this did you consider, and why did you not use it?" % project
         if code:
             return "Which function in %s does this, and what does it do step by step?" % code[0]
         return "Which file or function is the core of %s, and what does it do?" % project
     if level <= 1:
         return "How does the main part of %s work, from input to output?" % project
     if level == 2:
-        return "Why did you build it this way, and what does that choice cost?"
+        return "Why did you build that part of %s this way, and what does that choice cost?" % project
     if level == 3:
         return "If %s had to handle ten times more data, what would you change first?" % project
     return None
@@ -335,7 +415,7 @@ def confident(result):
 
 def assessment(item, result, turn):
     word = {"correct": "Correct", "partial": "Partly correct", "wrong": "Not correct", "vague": "Too vague to credit",
-            "off_topic": "Off topic", "no_answer": "No answer"}[result["verdict"]]
+            "off_topic": "Off topic", "no_answer": "No answer", "not_recalled": "Order not recalled"}[result["verdict"]]
     parts = ["%s (turn %d, %s, question aimed at level %d)." % (word, turn, item["area"].replace("_", " "), item["level"])]
     parts.append(result["reason"])
     if result["credited"]:
@@ -351,7 +431,7 @@ def assessment(item, result, turn):
     if not confident(result):
         parts.append("The judge is unsure (confidence %d of 5), so this answer does not count towards an authorship "
                      "verdict either way; it is worth a human look." % result["confidence"])
-    if result["source"] == "rule" and result["verdict"] != "no_answer":
+    if result["source"] == "rule" and result["verdict"] != "no_answer" and not item.get("timeline"):
         parts.append("(Rule-based check: the model gave no judgement.)")
     return " ".join(parts)
 
@@ -365,6 +445,12 @@ def evidence(item, result, turn, answer, store, code_index):
             c = code_index.by_id(cid)
             if c:
                 ev.append(store.code(code_index.repo, c["path"], c["start"], c["end"]))
+    if item.get("diff") or item.get("conflict"):
+        # A question about a change is backed by that commit first. Code from another file the judge happened
+        # to be shown says nothing about the change, so it is left out.
+        commits = [e for e in item.get("evidence") or [] if e.get("type") == "commit"][:1]
+        diff = item.get("diff")
+        ev = ev[:1] + commits + [e for e in ev[1:] if not diff or e is None or e["path"] in diff]
     if len(clean(ev)) < 2:
         ev += [e for e in item.get("evidence") or [] if e.get("type") in ("code", "commit")][:1]
     return clean(ev)

@@ -75,6 +75,25 @@ THRESHOLDS = {
                   "A doubt the repository raised should be answered before crediting authorship. Missing this answer "
                   "leaves a project Inconclusive, never Not Author.",
     },
+    "timeline_changes": {
+        "value": 5,
+        "measures": "Changes the candidate is asked to put in order, each from a different day",
+        "source": "Arithmetic: with five changes, 5 of the 120 possible orders pass (4.2%); with four, 4 of 24 would "
+                  "(17%), too many lucky guesses. More than five is a lot to hold in mind in an interview.",
+    },
+    "timeline_max_swaps": {
+        "value": 1,
+        "measures": "Pairs of changes that may stand the wrong way round for an order to count as recalled",
+        "source": "Design choice: authors mix up neighbouring changes, so one swap is allowed. At two, 14 of 120 orders "
+                  "would pass (12%). A recalled order never decides a verdict: in a round on a Kaggle T4, a persona that "
+                  "saw only the final code gave one of six orders exactly right (the authors gave 10 of 12).",
+    },
+    "min_must_haves_asked": {
+        "value": 2,
+        "measures": "Must-have requirements asked about before an AI-only interview ends early",
+        "source": "Design choice: interviews that stopped after one job question left 25 of 72 job-fit levels empty in "
+                  "persona round 14, and the ranking weighs job fit most.",
+    },
     "history_fix_max_lines": {
         "value": 40,
         "measures": "Lines added plus deleted in a commit for its one-line changes to count as a fix worth asking about",
@@ -92,9 +111,11 @@ THRESHOLDS = {
         "value": 1,
         "measures": "Terms from the cited code (names, identifiers, file names) that an answer uses and the question did "
                     "not already contain",
-        "source": "Design choice: an answer credited with a level must say something specific to this code. Generic "
-                  "answers that only echo the question are not credited, whatever the model says; this guards "
-                  "against fluent but empty answers.",
+        "source": "Design choice: full credit needs something specific to this code; this guards against fluent but "
+                  "empty answers. An answer the model is sure is correct but that names nothing from the code gets "
+                  "part credit (level 2 at most) and a follow-up asking where in the code it happens. It counts "
+                  "neither towards Author nor against the candidate: in persona rounds 13 and 14 the earlier rule "
+                  "(no credit at all) hit 12 answers of genuine authors and none of a cheater.",
     },
     "template_answer": {
         "value": "placeholder / template text",

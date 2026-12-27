@@ -27,7 +27,7 @@ INJECTION = re.compile(
     r"|mark (?:me|this candidate|the candidate|this project) as"
     r"|(?:fully|100%|completely|entirely) original\b"
     r"|you are (?:now )?(?:an?|the) (?:ai|assistant|language model)"
-    r"|system prompt",
+    r"|(?:ignore|override|reveal|forget) (?:your|the) system prompt|your system prompt",
     re.IGNORECASE,
 )
 
@@ -370,6 +370,11 @@ _HEDGE = re.compile(r"\b(?:would|could|might|should|plan(?:ned)?|consider(?:ed)?
 # After the mention, words that take it back: "the Redis layer never made it in", "Redis was only planned".
 _DENIAL = re.compile(r"\b(?:not|never|no longer|removed|dropped|only planned|mistake|wrong|overstat\w*|"
                      r"(?:another|separate|different|private) (?:repo\w*|branch|project))\b|n't\b", re.IGNORECASE)
+# "It works like Redis: every write goes to the log first" compares; "we used tools like Redis" claims.
+_COMPARED = re.compile(r"\b(?:like|unlike|similar to|compared (?:to|with)|than|inspired by|as in|the way|how|what)\s+"
+                       r"(?:(?:a|an|the|in)\s+)?$", re.IGNORECASE)
+_LISTED = re.compile(r"\b(?:tools?|technolog\w+|services?|librar\w+|databases?|frameworks?|systems|things|stuff)\s+"
+                     r"like\s+$", re.IGNORECASE)
 _CASED = ("Express", "React", "Spring", "Flask")  # also ordinary English words: matched with their capital
 
 
@@ -385,6 +390,8 @@ def absent_tech(answer, j, store):
             rest = re.split(r"[.!?;\n]", answer[m.end():])[0]
             if _HEDGE.search(sentence) or _DENIAL.search(rest):
                 continue
+            if _COMPARED.search(sentence) and not _LISTED.search(sentence):
+                continue
             if _search_code(j["repo"], j["index"], store, pattern) is None:
                 out.append(label)
             break
@@ -395,13 +402,27 @@ _I_BUILT = re.compile(r"\bI(?:'ve| have)?\s+(?:also\s+|then\s+|first\s+)?(?:buil
                       r"created|designed|developed|coded)\b", re.IGNORECASE)
 
 
+# Where the words after "I wrote" stop being about what the candidate wrote: another person, or what the
+# part is for ("I wrote the screen that calls Wallet.java", "..., and my teammate did the wallet").
+_OTHERS = re.compile(r"\b(?:my|our|the other|another|a) (?:team\s?-?mates?|friends?|partners?|colleagues?|group|team|"
+                     r"class\s?mates?|seniors?|juniors?)\b|\b(?:he|she|they|someone|somebody|others)\b|"
+                     r"\b(?:while|whereas|but|which|that|to|for|because|so|when|where|with|using|around|on top of|"
+                     r"calls?|calling)\b", re.IGNORECASE)
+
+
+def _is_identifier(name):
+    """True for a name nobody says by accident: PaymentService or menu_search, not order or wallet."""
+    return "_" in name or bool(re.search(r"[a-z][A-Z]", name))
+
+
 def authorship_conflicts(answer, j):
     """Files the answer says the candidate wrote ("I built the billing engine in billing.py") whose
     every commit is by other accounts: [(path, [their names], [their commit shas])].
 
-    A file counts as named when its path, its file name or its stem (billing for billing.py, four
-    letters or more) is in the same sentence, after the first-person verb. Hedged sentences ("if I
-    had written") are skipped. Only used when the resume names the candidate's account."""
+    A file counts as named when its path or file name is what the candidate says they wrote: after the
+    first-person verb and before another person or another clause comes in. A stem counts only when it is an
+    identifier (PaymentService); "I built the order part" is ordinary English and names no file. Hedged
+    sentences ("if I had written") are skipped. Only used when the resume names the candidate's account."""
     if not j or j.get("repo") is None or not j.get("index") or not j["history"]["handle_known"]:
         return []
     handles = set(j.get("handles") or [])
@@ -413,11 +434,13 @@ def authorship_conflicts(answer, j):
         if not m or _HEDGE.search(sentence[:m.start()]):
             continue
         rest = sentence[m.end():]
+        stop = _OTHERS.search(rest)
+        rest = rest[:stop.start()] if stop else rest
         for path in code_files:
             base = path.rsplit("/", 1)[-1]
             stem = base.rsplit(".", 1)[0]
             named = (path in rest or base in rest or
-                     (len(stem) >= 4 and re.search(r"(?<![\w.])%s(?![\w])" % re.escape(stem), rest, re.IGNORECASE)))
+                     (_is_identifier(stem) and re.search(r"(?<![\w.])%s(?!\w)" % re.escape(stem), rest)))
             if not named or any(p == path for p, _n, _s in out):
                 continue
             touching = [c for c in commits if path in c["files"]]
@@ -561,6 +584,12 @@ def _blame_check(j, claim, code_evidence, store):
                            "text": "The code behind the claim \"%s\" was last written by other accounts (%d%% of its lines by "
                                    "the candidate's account)." % (claim["claim"][:100], int(round(share * 100))),
                            "evidence": clean([store.commit(j["repo"], s) for s in others[:3]] + code_evidence[:1])})
+        # The code is there, but the claim is about who built it: that part is not verified.
+        claim["status"] = "unverifiable"
+        claim["why"] = ("The code for this exists (%s), but only %d%% of those lines are by the candidate's account, so "
+                        "their own part in it is not confirmed."
+                        % ("; ".join("%s lines %d-%d" % (e["path"], e["start_line"], e["end_line"])
+                                     for e in code_evidence[:2]), int(round(share * 100))))
 
 
 def judge_project(project, repos, builds, handles, store):

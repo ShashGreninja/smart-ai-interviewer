@@ -71,8 +71,9 @@ def build(judgements, turns):
         elif t["verdict"] == "correct" and t["matches_code"] != "no":
             verified.append({"text": "%s: explained correctly at level %d. %s" % (head, t["credited"], t["reason"]),
                              "evidence": t["evidence"]})
-        elif t["verdict"] in ("partial", "vague", "off_topic", "no_answer", "wrong"):
+        elif t["verdict"] in ("partial", "vague", "off_topic", "no_answer", "wrong", "not_recalled"):
             word = {"partial": "partly answered", "vague": "too vague to credit", "off_topic": "off topic",
-                    "no_answer": "not answered", "wrong": "answered incorrectly"}[t["verdict"]]
+                    "no_answer": "not answered", "wrong": "answered incorrectly",
+                    "not_recalled": "the order of the changes was not recalled"}[t["verdict"]]
             unclear.append({"text": "%s: %s. %s" % (head, word, t["reason"]), "evidence": t["evidence"]})
     return {"verified": verified, "contradicted": contradicted, "unclear": unclear}
