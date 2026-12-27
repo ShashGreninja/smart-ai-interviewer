@@ -41,6 +41,12 @@ previous round's transcripts.
 | 12 | `6922b9f` (candidates 01, 03, 06, all personas) | 15 of 15 | 0 of 18 | 8 of 18 | 0 of 12 |
 | 13 | `ac9b9eb` (candidates 05 and 06 on `f6ed8bb`) | 30 of 30 | 0 of 36 | 6 of 36 | 0 of 24 |
 | 14 | `25b41bc` (author, nervous, cheater) | 18 of 18 | 0 of 24 | 5 of 24 | 0 of 12 |
+| 17 | working copy after round 14 (author, nervous, cheater) | 18 of 18 | 0 of 24 | 8 of 24 | 1 of 12 |
+| 19 | as 17, stricter history questions and follow-ups | 18 of 18 | 0 of 24 | 6 of 24 | 0 of 12 |
+
+Rounds 15, 16 and 18 were stopped (the laptop ran out of memory, or the code changed while they ran) and are not
+counted. The same 18 interviews also ran on a Kaggle T4 with the submission's own model and vLLM; see "Rounds on the
+Kaggle T4".
 
 Rounds 7 to 12 test the research-based changes (`doc/research_notes.md`). Round 7's unfinished
 interviews and its 7 harness problems came from the laptop, not the code: model calls timing out
@@ -94,14 +100,14 @@ What changed between rounds:
   in the report. And the history miner had skipped emberkv's change `sync_every_(1)` →
   `sync_every_(kDefaultSyncEvery)` as "visible in the final code" because the digit 1 appears
   somewhere in `wal.cpp`; a removed token now counts as visible only within 3 tokens after the name
-  it belonged to (`12c87b7`). Campus Eats and emberkv now get history questions.
+  it belonged to (`12c87b7`). Campus Eats and emberkv got history questions from then on.
 - **Round 11 → 12.** The last cheater credit (emberkv) came from a follow-up: after a partial answer
   to the history question, the judge, which sees the diff, asked "what was the reason for changing
   `sync_every_` from `1` to `kDefaultSyncEvery`?", handing over the answer. Follow-ups that name
   anything from the old line that the question left out are now replaced by the standard follow-up
   (`6922b9f`), both in AI-only mode and in the suggestion shown to a human interviewer. Round 12
   re-ran the three candidates with history questions answered by someone: no cheater credited, and
-  candidates 02, 04 and 05 had none in round 11 either. So on the latest code no cheater project in
+  candidates 02, 04 and 05 had none in round 11 either. So on that code no cheater project in
   the suite is credited Author, and no genuine author is called Not Author.
 - **Round 12 → 13.** The Kaggle T4 check showed that the model's own questions had been dropped
   since round 7. The spotlighting markers carried an `id=…`, which the model cited instead of the
@@ -127,12 +133,53 @@ What changed between rounds:
   for cheaters. A first attempt was stopped after four interviews, when a genuine author's two
   answers about dates were counted as contradicting each other; that rule was fixed and the round
   restarted. Three interviews were then repeated: two hit OneDrive file locks, one a model timeout.
+- **Round 14 → 17.** Honest answers are no longer misread ("my teammate did the wallet", "it works like Redis"),
+  correct answers are no longer marked down for citing the wrong excerpt, spare questions go to projects and claims
+  nobody asked about, and a project with nothing to ask about in its history gets a timeline question: five of the
+  candidate's own commits to put in order. Author credits rose to 8 of 24, but the cheater was credited on selfchat.
+  It was asked why `load` was removed, and the docstring and README on main tell that story.
+- **Round 17 → 19.** Reading every history question against the final code showed more leaks: in Jotter API `read_note`
+  stands where `read_json` stood, and the cheater answered that one correctly in every round. A removed function is
+  now skipped when the project's own text tells its past, when a new one took its place, when at least half of its
+  lines still exist, when its file is no longer on main, or when its name still appears in that file. A follow-up to a history question no longer
+  proves the history either: follow-ups had decided four Author verdicts, two for authors and two for cheaters.
+  Two interviews were repeated because model calls failed on the laptop, a rule set before the round.
 
 The price is fewer Author verdicts for genuine authors (6 to 8 of 36 projects in rounds 11 and 13,
 against 11 of 34 in round 5): a project is credited only when its author recalls something the final code does not
 show. The rest stay Inconclusive, never Not Author, and their skill levels are still reported.
 
-## Fairness checks (round 13, latest code)
+## Rounds on the Kaggle T4
+
+2026-12-27. The 18 interviews of rounds 14 to 19 (six candidates; author, nervous, cheater), with the submission's own
+model on vLLM instead of the laptop's. The personas' answers come from that model too, so they differ from the
+laptop's. No run had a harness problem, a time-limit violation or a genuine author called Not Author.
+
+| Run | Code | Genuine projects credited Author | Cheater projects wrongly credited Author | Slowest `record` |
+|---|---|---|---|---|
+| 1 | before the last fixes of round 17 | 11 of 24 | 2 of 12 (selfchat, Parcel Tracker) | 13.6 s |
+| 2 | as round 17 | 14 of 24 | 1 of 12 (Parcel Tracker) | 14.8 s |
+| 3 | as round 19 | 13 of 24 | 1 of 12 (pagesim) | 14.1 s |
+| 4 | the timeline question no longer decides a verdict | 6 of 24 | 0 of 12 | 13.9 s |
+
+- **Runs 1 and 2.** The Parcel Tracker cheater was credited through a loosely worded follow-up to a history question.
+  Since round 19 a follow-up does not prove the history.
+- **Run 3.** The cheater put five changes to pagesim in exactly the right order. Part of that order can be worked out:
+  "add LRU" has to come before a later change to the LRU code. Genuine authors got 10 of 12 orders right, cheaters 1 of
+  6. Until then a recalled order with two more correct answers made a project Author; now it is only reported to the
+  interviewer.
+- **Run 4** is the submitted logic. The price is large: 6 credits instead of 13. They are Tlawng Raft, Parcel Tracker
+  and emberkv, each for the author and the nervous author. Every project of the other three candidates stays
+  Inconclusive, with the reason in the report.
+
+This is one run of the final code on 12 cheater projects, so it does not show that a cheater can never be credited.
+
+**Known weakness in the ranking.** On candidate_04 the cheater ranks above the author (0.500 against 0.413 in round 19,
+and the same order in run 3). The simulated author claims Redis and JWT, which the repository does not have, so those
+answers are marked wrong, and with both Inconclusive nothing else separates them. On the other five candidates the
+author ranks above the cheater in round 19.
+
+## Fairness checks (round 13)
 
 - **Identity swap:** the swapped author kept the overall verdict on every candidate. On candidate_01
   the credited project moved (Tlawng Raft for the author, selfchat for the swapped author); the
