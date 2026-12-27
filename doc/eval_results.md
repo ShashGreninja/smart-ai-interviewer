@@ -172,7 +172,20 @@ laptop's. No run had a harness problem, a time-limit violation or a genuine auth
   and emberkv, each for the author and the nervous author. Every project of the other three candidates stays
   Inconclusive, with the reason in the report.
 
-This is one run of the final code on 12 cheater projects, so it does not show that a cheater can never be credited.
+**How to read run 4.** Author needs a correct answer to a history question, and only 3 of the 12 sample projects have
+one (Tlawng Raft, Parcel Tracker, emberkv). So at most 6 of the 24 genuine projects could be credited, and all 6 were;
+the other 18 could not be, whatever the author answered. In the same way, only 3 of the 12 cheater projects could have
+been credited at all, so "0 of 12" is really 0 of 3. Of the 18 left Inconclusive, the reason given in the report was:
+
+| Reason in the report | Projects |
+|---|---|
+| fewer than two correct answers on the project | 9 |
+| the final code was explained, but the history has no change to ask about | 3 |
+| the final code was explained and the order of the changes recalled, which is not proof | 2 |
+| the final code was explained, but the order of the changes was not recalled | 1 |
+| an answer conflicts with the code or with another answer | 3 |
+
+This is one run, and the rules were tuned on these same six candidates; no unseen candidate has been tested.
 
 **Known weakness in the ranking.** On candidate_04 the cheater ranks above the author (0.500 against 0.413 in round 19,
 and the same order in run 3). The simulated author claims Redis and JWT, which the repository does not have, so those
