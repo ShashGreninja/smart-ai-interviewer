@@ -1,15 +1,19 @@
 # Research-backed changes to the judge and the interview
 
 Six changes, each tied to published work on prompt injection, LLM judges, adaptive testing or
-hiring bias. The papers were read from their abstracts and summaries, not in full: check the details
-before citing them elsewhere. Code is in `interviewer/`; the measurements are in the last section.
+hiring bias. The changes were made from the papers' abstracts and summaries. On 2026-12-29 the claims
+below were checked against sections of the papers, and several were corrected; the code did not change.
+Code is in `interviewer/`; the measurements are in the last section.
 
 ## 1. Spotlighting: untrusted text is marked as data
 
 Source: Hines et al. 2024, "Defending Against Indirect Prompt Injection Attacks With Spotlighting"
-(arXiv 2403.14720); background in StruQ (arXiv 2402.06363). The paper reports attack success falling
-from over 50% to under 2% on GPT models when untrusted text is delimited and the model is told that
-nothing inside is an instruction.
+(arXiv 2403.14720); background in StruQ (arXiv 2402.06363). The abstract reports attack success falling
+from over 50% to under 2% on GPT models, but for spotlighting as a family of methods. Delimiting, the
+one used here, only cut it by about half; the lowest rates came from datamarking and encoding, which are
+not used here. A later paper (Nasr et al. 2025, "The Attacker Moves Second", arXiv 2510.09023) got past
+spotlighting more than 95% of the time with attacks that adapt to it. So the markers are one layer, not
+a guarantee.
 
 What changed (`interviewer/prompts.py`, `data()`):
 - Every piece of candidate or repository text is in a named block: `CANDIDATE_ANSWER`,
@@ -29,9 +33,10 @@ and the report flags them.
 ## 2. A written rubric for every level, reason before score
 
 Source: Kim et al., "Prometheus: Inducing Fine-grained Evaluation Capability in Language Models"
-(ICLR 2024, arXiv 2310.08491). A judge given a written description of what earns each score, plus a
-reference answer, agreed far better with human graders (Pearson 0.897 reported); it writes its
-feedback before the score.
+(ICLR 2024, arXiv 2310.08491). A 13B model fine-tuned to grade from a written description of each score
+and a reference answer reached a Pearson correlation of 0.897 with human graders on 45 items, about the
+same as GPT-4 (0.882) and well above GPT-3.5-Turbo (0.392). It writes its feedback before the score.
+Qwen3-8B is not fine-tuned for grading here, so that figure does not carry over to this judge.
 
 What changed (`prompts.RUBRIC`, `prompts.JUDGE`, `followup.request`):
 - One line per level (1-4) for each area: understanding, design reasoning, ownership, job fit. Only
@@ -51,7 +56,9 @@ What changed (`prompts.RUBRIC`, `prompts.JUDGE`, `followup.request`):
 
 Sources: "Evaluating Scoring Bias in LLM-as-a-Judge" (arXiv 2506.22316): scores move with the order
 of the rubric, the score labels and the reference answer; the LLMs-as-Judges survey (arXiv 2412.05579):
-judges tend to favour longer answers.
+judges tend to favour longer answers. The first paper tests Qwen3-8B, whose scores moved in 32% to 46%
+of cases when the rubric was listed from the highest score down. It suggests that descending order; this
+project keeps the ascending one because of its own check (see Measurements).
 
 What changed: `record()` logs each judge call when `INTERVIEWER_JUDGE_LOG` is set (never in the
 submitted runs). `tests/eval/judge_bias.py` judges every logged answer again four ways: as in the
@@ -61,9 +68,11 @@ credited level. The Kaggle check notebook runs it on the T4.
 
 ## 4. Confidence-gated verdicts
 
-Source: "When Can We Trust LLM Graders?" (arXiv 2603.29559): for grading, the model's own stated
-confidence separated reliable grades from unreliable ones better than sampling several grades, at
-no extra cost; low-confidence grades go to a human.
+Source: "When Can We Trust LLM Graders?" (arXiv 2603.29559): the model's own stated confidence was better
+calibrated than sampling several grades (average calibration error 0.166 against 0.229), at no extra
+cost. It separates good grades from bad ones only weakly: for small models the AUC was 0.57 to 0.59, where
+0.5 is chance. The authors advise setting the threshold from the model's own scores, not at a midpoint.
+The threshold here, 3 of 5, is such a midpoint, and it never fired (see Measurements).
 
 What changed (`followup.judge`, `followup.confident`, `report.py`, heuristic `judge_min_confidence`):
 - The judge states a confidence from 1 to 5. Below 3, the answer counts neither towards Author nor
@@ -77,9 +86,11 @@ What changed (`followup.judge`, `followup.confident`, `report.py`, heuristic `ju
 
 ## 5. Adaptive question choice from level bounds
 
-Sources: computerised adaptive testing with LLMs: GENCAT (arXiv 2602.20020), ATLAS (arXiv 2511.04689),
-LACAT (EMNLP Findings 2024). Ask the question whose answer tells most about the candidate's ability:
-one pitched near the middle of what is still uncertain.
+Sources: classic computerised adaptive testing asks the question whose answer tells most about a person's
+ability: one pitched near the middle of what is still uncertain. CodeGENCAT (arXiv 2602.20020, first
+titled GENCAT) and LACAT (EMNLP Findings 2024) apply adaptive testing to learners with LLMs. In CodeGENCAT
+this idea is background and one of three selection rules it compares. ATLAS (arXiv 2511.04689) was
+cited here before by mistake: it uses adaptive testing to evaluate language models, not people.
 
 What changed (`interview.py`, `Interview.bounds`, `target_level`, `settled`):
 - Each area keeps a lower bound (the best level credited) and an upper bound (starts at 4).
@@ -98,8 +109,11 @@ Decision: bounds, not a fitted item-response model. The items have no calibrated
 
 ## 6. Identity-blind prompts
 
-Sources: paired-resume audits of LLM screeners that vary only the name: Wilson & Caliskan 2024
-(arXiv 2407.20371), "The Silicon Ceiling" (arXiv 2405.04412), "Can LLMs Hire Fairly?" (arXiv 2606.28978).
+Sources: resume audits that vary only the name: Wilson & Caliskan 2024 (arXiv 2407.20371), Study 1 of
+"The Silicon Ceiling" (arXiv 2405.04412), "Can LLMs Hire Fairly?" (arXiv 2606.28978). Wilson & Caliskan
+tested text-embedding models, and their August 2026 correction says a bug reversed the gender-only
+results; the race results stand. The third paper finds that models from 2024 on show no racial gap or
+favour Black-associated names, so the direction of bias changes with the model.
 
 What changed: `tests/test_research.py` runs `start`, `suggest` and `record` on one resume under five
 identities (names, home towns and colleges from different regions and groups) and asserts that every
@@ -127,7 +141,8 @@ runs in a live evaluation is then noise from the model server.
   below 3 (91 of 92 `correct` at 5, 56 of 69 `partial` at 4, all 7 `wrong` at 5). So the gate never
   fired on these personas. It costs nothing when it does not fire, and it stays as a guard for
   answers the judge finds hard. Qwen3-8B's stated confidence is not spread out enough here to
-  separate good grades from bad ones, so the claim from the paper is not reproduced on this model.
+  separate good grades from bad ones. This fits the paper, which found stated confidence bunched near
+  the top and only weakly able to separate them.
 - **Level bounds (5):** `suggest` now states where each area stands ("between 2 and 4 so far; this
   question aims at level 3"). The suite measures verdicts, not how quickly levels settle, so there
   is no number for this change on its own.
