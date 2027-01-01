@@ -58,3 +58,7 @@ We run Qwen3-8B through vLLM on one Kaggle T4. vLLM uses PagedAttention to manag
   
 
 The bonus function `source()` uses the GitHub API to find repositories based on the must-haves in the job description. GitHub’s primary limit for unauthenticated REST requests is 60 per hour per originating IP, and some search endpoints have tighter limits. GitHub prohibits using service data for spam, including unsolicited emails, or to sell personal information to recruiters. The policies I reviewed don’t explicitly address this search workflow. Our function stores no email addresses and contacts nobody. And it's a person who reviews the shortlist in the end. [GitHub REST API rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), [GitHub Acceptable Use Policies](https://docs.github.com/en/site-policy/acceptable-use-policies/github-acceptable-use-policies#7-information-usage-restrictions)
+
+For each person we find on GitHub, we check up to 3 of their repos. We look for at least 70% of commits from the candidate, commits spread over at least 7 days, at least 4 active days, and tests in the repo.
+
+The idea is to look for signs that the candidate worked on the project over time. For example, a copied project uploaded in one big commit would fail the time span and active-day checks. Git names and dates can be changed, so we use these checks to shortlist people for review. A person makes the final call.
